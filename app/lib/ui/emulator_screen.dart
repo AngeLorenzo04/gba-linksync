@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui;
@@ -16,6 +15,7 @@ import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/controller_udp.dart';
 import '../services/presence_service.dart';
+import '../services/qr_protocol.dart';
 import '../services/sync_service.dart';
 import 'branch_manager_screen.dart';
 import 'conflict_dialog.dart';
@@ -364,48 +364,94 @@ class _EmulatorScreenState extends State<EmulatorScreen>
       _showSyncToast('Nessun IP LAN trovato sul PC.');
       return;
     }
-    final payload = jsonEncode({
-      'v': 1,
-      't': 'udp_pad',
-      'ip': ips.first,
-      'port': rx.port,
-      'tok': rx.expectedSessionToken,
-      'title': _rom.title,
-    });
+
+    var selectedIp = ips.first;
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.sports_esports, color: Colors.tealAccent),
-            SizedBox(width: 8),
-            Text('Collega Telefono come Joystick'),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Sul telefono apri GBA LinkSync → tocca l\'icona Gamepad in alto a destra e inquadra il QR (oppure inserisci i dati manuali sotto):',
-              textAlign: TextAlign.center,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final orderedIps = [selectedIp, ...ips.where((e) => e != selectedIp)];
+          final qrData = QrControllerPayload(
+            ips: orderedIps,
+            port: rx.port,
+            token: rx.expectedSessionToken,
+            gameTitle: _rom.title,
+          ).encode();
+
+          return AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.sports_esports, color: Colors.tealAccent),
+                SizedBox(width: 8),
+                Text('Collega Telefono come Joystick'),
+              ],
             ),
-            const SizedBox(height: 14),
-            Container(
-              color: Colors.white,
-              padding: const EdgeInsets.all(12),
-              child: QrImageView(data: payload, size: 210),
+            content: SizedBox(
+              width: 360,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Sul telefono apri lo Scanner QR (o icona Gamepad) e inquadra il QR oppure inserisci il PIN:',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 13),
+                  ),
+                  if (ips.length > 1) ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      alignment: WrapAlignment.center,
+                      children: ips.map((ip) {
+                        return ChoiceChip(
+                          label: Text(ip, style: const TextStyle(fontSize: 11)),
+                          selected: selectedIp == ip,
+                          onSelected: (_) => setDialogState(() => selectedIp = ip),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    padding: const EdgeInsets.all(14),
+                    child: QrImageView(
+                      data: qrData,
+                      size: 220,
+                      errorCorrectionLevel: QrErrorCorrectLevel.M,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SelectableText(
+                    'IP: $selectedIp   •   Porta: ${rx.port}\nPIN: ${rx.expectedSessionToken}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.tealAccent,
+                    ),
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 12),
-            SelectableText(
-              'IP: ${ips.first}   •   Porta: ${rx.port}\nPIN: ${rx.expectedSessionToken}',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.tealAccent),
-            ),
-          ],
-        ),
-        actions: [
-          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Chiudi')),
-        ],
+            actions: [
+              TextButton.icon(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: qrData));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Codice Joystick copiato negli appunti')),
+                  );
+                },
+                icon: const Icon(Icons.copy, size: 16),
+                label: const Text('Copia codice'),
+              ),
+              FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Chiudi')),
+            ],
+          );
+        },
       ),
     );
   }

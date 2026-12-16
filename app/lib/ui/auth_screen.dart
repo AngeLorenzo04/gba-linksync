@@ -3,12 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../models/models.dart';
 import '../services/api_client.dart';
+import '../services/qr_protocol.dart';
 import 'controller_view.dart';
 
 class AuthScreen extends StatefulWidget {
@@ -37,8 +39,11 @@ class _AuthScreenState extends State<AuthScreen> {
 
   // QR login state (used on Linux Desktop)
   QrInitResponse? _qrInit;
+  String? _qrEncodedPayload;
   WebSocketChannel? _qrWs;
   StreamSubscription<dynamic>? _qrSub;
+  Timer? _countdownTimer;
+  int _remainingSeconds = 0;
 
   @override
   void initState() {
@@ -95,12 +100,26 @@ class _AuthScreenState extends State<AuthScreen> {
       _error = null;
     });
     try {
-      final server = _serverCtrl.text.trim();
+      final server = _serverCtrl.text.trim().replaceAll(RegExp(r'/+$'), '');
       final init = await widget.api.initQrAuth(
         serverUrl: server,
         deviceName: _deviceName,
         platform: _platform,
       );
+
+      // Build unified payload preserving the server's public URL (or entered URL) + expiry
+      final parsedBackend = LinkSyncQrPayload.tryParse(init.qrPayload);
+      final qrServerUrl = (parsedBackend is QrAuthPayload && parsedBackend.serverUrl.isNotEmpty)
+          ? parsedBackend.serverUrl
+          : server;
+      final unified = QrAuthPayload(
+        sessionId: init.sessionId,
+        challenge: init.challenge,
+        serverUrl: qrServerUrl,
+        deviceName: _deviceName,
+        expiresAt: init.expiresAt,
+      );
+
       final ws = widget.api.connectQrWaiter(server, init.sessionId);
       _qrWs = ws;
       _qrSub = ws.stream.listen(
@@ -114,7 +133,7 @@ class _AuthScreenState extends State<AuthScreen> {
           } else if (msg['type'] == 'qr_expired') {
             _cancelQr();
             if (mounted) {
-              setState(() => _error = 'QR Code scaduto. Generane uno nuovo.');
+              setState(() => _error = 'QR Code scaduto. Premi "Rigenera QR" per crearne uno nuovo.');
             }
           }
         },
@@ -122,7 +141,28 @@ class _AuthScreenState extends State<AuthScreen> {
           if (mounted) setState(() => _error = 'Errore connessione QR: $e');
         },
       );
-      if (mounted) setState(() => _qrInit = init);
+
+      _remainingSeconds = init.expiresAt.difference(DateTime.now().toUtc()).inSeconds.clamp(0, 120);
+      _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted || _qrInit == null) return;
+        final left = _qrInit!.expiresAt.difference(DateTime.now().toUtc()).inSeconds;
+        if (left <= 0) {
+          _cancelQr();
+          setState(() {
+            _remainingSeconds = 0;
+            _error = 'QR Code scaduto. Generane uno nuovo.';
+          });
+        } else {
+          setState(() => _remainingSeconds = left);
+        }
+      });
+
+      if (mounted) {
+        setState(() {
+          _qrInit = init;
+          _qrEncodedPayload = unified.encode();
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
@@ -131,11 +171,34 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   void _cancelQr() {
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
     _qrSub?.cancel();
     _qrSub = null;
     _qrWs?.sink.close();
     _qrWs = null;
     _qrInit = null;
+    _qrEncodedPayload = null;
+    _remainingSeconds = 0;
+  }
+
+  Future<void> _scanServerConfigOnMobile() async {
+    final result = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => QrApproveScannerScreen(
+          api: widget.api,
+          session: null,
+          serverConfigOnly: true,
+        ),
+      ),
+    );
+    if (result != null && result.isNotEmpty && mounted) {
+      setState(() => _serverCtrl.text = result);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Server impostato a $result')),
+      );
+    }
   }
 
   @override
@@ -150,17 +213,31 @@ class _AuthScreenState extends State<AuthScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextField(
-                  controller: _serverCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'URL Server di Sync',
-                    hintText: 'http://192.168.1.10:8080',
-                    prefixIcon: Icon(Icons.dns_outlined),
-                    border: OutlineInputBorder(),
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _serverCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'URL Server di Sync',
+                          hintText: 'http://192.168.0.231:8080',
+                          prefixIcon: Icon(Icons.dns_outlined),
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    if (Platform.isAndroid) ...[
+                      const SizedBox(width: 8),
+                      IconButton.filledTonal(
+                        tooltip: 'Inquadra QR Server LAN dal PC',
+                        icon: const Icon(Icons.qr_code_scanner),
+                        onPressed: _scanServerConfigOnMobile,
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(height: 16),
-                if (_qrInit != null) ...[
+                if (_qrInit != null && _qrEncodedPayload != null) ...[
                   Card(
                     child: Padding(
                       padding: const EdgeInsets.all(20),
@@ -170,21 +247,59 @@ class _AuthScreenState extends State<AuthScreen> {
                             'Inquadra dal telefono già loggato',
                             style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                           ),
-                          const SizedBox(height: 12),
-                          Container(
-                            color: Colors.white,
-                            padding: const EdgeInsets.all(12),
-                            child: QrImageView(
-                              data: _qrInit!.qrPayload,
-                              size: 220,
+                          const SizedBox(height: 6),
+                          Text(
+                            'Scade tra ${_remainingSeconds}s',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: _remainingSeconds <= 20 ? Colors.amberAccent : Colors.tealAccent,
                             ),
                           ),
                           const SizedBox(height: 12),
-                          const Text('In attesa di conferma sullo smartphone...'),
-                          const SizedBox(height: 8),
-                          TextButton(
-                            onPressed: () => setState(_cancelQr),
-                            child: const Text('Annulla QR'),
+                          Container(
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            padding: const EdgeInsets.all(14),
+                            child: QrImageView(
+                              data: _qrEncodedPayload!,
+                              size: 230,
+                              errorCorrectionLevel: QrErrorCorrectLevel.M,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'In attesa di conferma sullo smartphone...',
+                            style: TextStyle(fontSize: 12, color: Colors.white70),
+                          ),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: () {
+                                  Clipboard.setData(ClipboardData(text: _qrEncodedPayload!));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Codice QR copiato negli appunti')),
+                                  );
+                                },
+                                icon: const Icon(Icons.copy, size: 16),
+                                label: const Text('Copia codice'),
+                              ),
+                              FilledButton.tonalIcon(
+                                onPressed: _loading ? null : _startQrLogin,
+                                icon: const Icon(Icons.refresh, size: 16),
+                                label: const Text('Rigenera'),
+                              ),
+                              TextButton(
+                                onPressed: () => setState(_cancelQr),
+                                child: const Text('Annulla'),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -243,38 +358,83 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 }
 
-/// Shown on an Android phone to scan either:
-/// - a PC login QR ("t": "qr_auth") to authenticate Linux Desktop, or
-/// - a PC controller QR ("t": "udp_pad") to jump straight into LAN Joystick Mode!
+enum _ScannerTab { camera, pin, paste }
+
+/// Universal QR Scanner screen supporting:
+/// - "qr_auth"  (approve Linux Desktop login)
+/// - "udp_pad"  (start LAN Joystick Controller Mode)
+/// - "srv_cfg"  (update sync server URL on LAN/Hotspot switch)
+/// Plus manual 6-digit PIN and paste-code fallbacks.
 class QrApproveScannerScreen extends StatefulWidget {
   final ApiClient api;
   final AuthSession? session;
   final bool controllerModeOnly;
+  final bool serverConfigOnly;
+  final Future<void> Function(String newServerUrl)? onServerUrlUpdated;
 
   const QrApproveScannerScreen({
     super.key,
     required this.api,
     required this.session,
     this.controllerModeOnly = false,
+    this.serverConfigOnly = false,
+    this.onServerUrlUpdated,
   });
 
   @override
   State<QrApproveScannerScreen> createState() => _QrApproveScannerScreenState();
 }
 
-class _QrApproveScannerScreenState extends State<QrApproveScannerScreen> {
-  final MobileScannerController _scannerCtrl = MobileScannerController();
+class _QrApproveScannerScreenState extends State<QrApproveScannerScreen> with WidgetsBindingObserver {
+  late final MobileScannerController _scannerCtrl;
   bool _processing = false;
-  bool _manualMode = false;
-  final _manualCtrl = TextEditingController();
-  final _ipCtrl = TextEditingController(text: '192.168.0.231');
+  bool _torchOn = false;
+  _ScannerTab _tab = Platform.isAndroid ? _ScannerTab.camera : _ScannerTab.paste;
+
+  final _pasteCtrl = TextEditingController();
+  late final TextEditingController _ipCtrl;
   final _portCtrl = TextEditingController();
   final _pinCtrl = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _scannerCtrl = MobileScannerController(
+      formats: const [BarcodeFormat.qrCode],
+      detectionSpeed: DetectionSpeed.noDuplicates,
+      autoStart: true,
+    );
+    final defaultIp = _extractHost(widget.session?.serverUrl) ?? '192.168.0.231';
+    _ipCtrl = TextEditingController(text: defaultIp);
+  }
+
+  static String? _extractHost(String? url) {
+    if (url == null || url.isEmpty) return null;
+    try {
+      final host = Uri.parse(url).host;
+      return host.isEmpty ? null : host;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!Platform.isAndroid || _tab != _ScannerTab.camera) return;
+    if (state == AppLifecycleState.resumed) {
+      // Automatically restarts camera when user returns after granting Camera permission in Android Settings
+      _scannerCtrl.start();
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+      _scannerCtrl.stop();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _scannerCtrl.dispose();
-    _manualCtrl.dispose();
+    _pasteCtrl.dispose();
     _ipCtrl.dispose();
     _portCtrl.dispose();
     _pinCtrl.dispose();
@@ -287,7 +447,7 @@ class _QrApproveScannerScreenState extends State<QrApproveScannerScreen> {
     final pin = int.tryParse(_pinCtrl.text.trim());
     if (ip.isEmpty || port == null || pin == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Inserisci IP, Porta e PIN validi mostrati sul PC.')),
+        const SnackBar(content: Text('Inserisci IP, Porta UDP e PIN validi mostrati sul PC.')),
       );
       return;
     }
@@ -304,48 +464,128 @@ class _QrApproveScannerScreenState extends State<QrApproveScannerScreen> {
     );
   }
 
-  Future<void> _handlePayload(String raw) async {
+  Future<void> _handleRawQr(String raw) async {
     if (_processing) return;
-    Map<String, dynamic> data;
-    try {
-      data = jsonDecode(raw) as Map<String, dynamic>;
-    } catch (_) {
-      return;
-    }
-
-    final type = data['t'];
-    if (type == 'udp_pad') {
-      final ip = data['ip'] as String?;
-      final port = (data['port'] as num?)?.toInt();
-      final tok = (data['tok'] as num?)?.toInt();
-      final title = (data['title'] as String?) ?? 'GBA PC';
-      if (ip == null || port == null || tok == null) return;
-      _processing = true;
-      if (mounted) {
-        await Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (_) => ControllerViewScreen(
-              targetHost: ip,
-              targetPort: port,
-              sessionToken: tok,
-              gameTitle: title,
-            ),
-          ),
+    final payload = LinkSyncQrPayload.tryParse(raw);
+    if (payload == null) {
+      if (_tab == _ScannerTab.paste && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Codice QR non riconosciuto da GBA LinkSync.')),
         );
       }
       return;
     }
 
-    if (type != 'qr_auth' || widget.session == null) return;
     _processing = true;
+    HapticFeedback.mediumImpact();
+
+    try {
+      switch (payload) {
+        case QrServerConfigPayload():
+          await _handleServerConfig(payload);
+          return;
+        case QrControllerPayload():
+          if (widget.serverConfigOnly) {
+            _processing = false;
+            return;
+          }
+          await _handleControllerQr(payload);
+          return;
+        case QrAuthPayload():
+          if (widget.serverConfigOnly || widget.controllerModeOnly) {
+            _processing = false;
+            return;
+          }
+          await _handleAuthQr(payload);
+          return;
+      }
+    } catch (e) {
+      _processing = false;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Errore QR: $e')));
+      }
+    }
+  }
+
+  Future<void> _handleServerConfig(QrServerConfigPayload cfg) async {
+    if (widget.serverConfigOnly) {
+      if (mounted) Navigator.pop(context, cfg.serverUrl);
+      return;
+    }
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Aggiornare Server di Sync?'),
+        content: Text('Nuovo server (${cfg.label}):\n${cfg.serverUrl}'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Aggiorna')),
+        ],
+      ),
+    );
+    if (confirm != true) {
+      _processing = false;
+      return;
+    }
+    if (widget.onServerUrlUpdated != null) {
+      await widget.onServerUrlUpdated!(cfg.serverUrl);
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Server aggiornato a ${cfg.serverUrl}')),
+      );
+      Navigator.pop(context, cfg.serverUrl);
+    }
+  }
+
+  Future<void> _handleControllerQr(QrControllerPayload pad) async {
+    if (!mounted) return;
+    await Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ControllerViewScreen(
+          targetHost: pad.primaryIp,
+          targetPort: pad.port,
+          sessionToken: pad.token,
+          gameTitle: pad.gameTitle,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleAuthQr(QrAuthPayload authQr) async {
+    final session = widget.session;
+    if (session == null) {
+      _processing = false;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Accedi prima sul telefono per autorizzare il PC.')),
+        );
+      }
+      return;
+    }
+    if (authQr.isExpired) {
+      _processing = false;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Questo QR di login è scaduto. Rigeneralo sul PC.')),
+        );
+      }
+      return;
+    }
+
+    final targetServer = authQr.serverUrl.isNotEmpty && !authQr.serverUrl.contains('localhost')
+        ? authQr.serverUrl
+        : session.serverUrl;
+    final serverChanged = targetServer != session.serverUrl;
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Autorizzare questo PC?'),
+        title: Text('Autorizzare "${authQr.deviceName}"?'),
         content: Text(
-          'Collegherai il dispositivo desktop all\'account ${widget.session!.email}.',
+          'Collegherai il dispositivo desktop all\'account ${session.email}.'
+          '${serverChanged ? '\n\nNota: il PC usa $targetServer (aggiornerò anche l\'URL server sul telefono).' : ''}',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annulla')),
@@ -359,24 +599,155 @@ class _QrApproveScannerScreenState extends State<QrApproveScannerScreen> {
       return;
     }
 
-    try {
-      await widget.api.approveQrAuth(
-        session: widget.session!,
-        sessionId: data['s'] as String,
-        challenge: data['c'] as String,
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('PC collegato con successo!')),
-        );
-        Navigator.pop(context, true);
-      }
-    } catch (e) {
-      _processing = false;
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Errore: $e')));
-      }
+    final effectiveSession = serverChanged
+        ? AuthSession(
+            serverUrl: targetServer,
+            accessToken: session.accessToken,
+            refreshToken: session.refreshToken,
+            userId: session.userId,
+            email: session.email,
+            deviceId: session.deviceId,
+            deviceName: session.deviceName,
+            platform: session.platform,
+          )
+        : session;
+
+    await widget.api.approveQrAuth(
+      session: effectiveSession,
+      sessionId: authQr.sessionId,
+      challenge: authQr.challenge,
+    );
+    if (serverChanged && widget.onServerUrlUpdated != null) {
+      await widget.onServerUrlUpdated!(targetServer);
     }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${authQr.deviceName} collegato con successo!')),
+      );
+      Navigator.pop(context, true);
+    }
+  }
+
+  Widget _buildCameraView() {
+    return Stack(
+      children: [
+        MobileScanner(
+          controller: _scannerCtrl,
+          errorBuilder: (context, error, _) => Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.videocam_off, size: 52, color: Colors.amberAccent),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Fotocamera non pronta (${error.errorCode.name})',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    error.errorCode == MobileScannerErrorCode.permissionDenied
+                        ? 'Consenti l\'accesso alla Fotocamera in Impostazioni → App → GBA LinkSync → Autorizzazioni, poi torna qui.'
+                        : (error.errorDetails?.message ?? 'Controlla i permessi Fotocamera o usa il PIN manuale.'),
+                    style: const TextStyle(fontSize: 13, color: Colors.white70),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 18),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () => _scannerCtrl.start(),
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Riprova Fotocamera'),
+                      ),
+                      FilledButton.icon(
+                        onPressed: () => setState(() => _tab = _ScannerTab.pin),
+                        icon: const Icon(Icons.pin_outlined),
+                        label: const Text('Connetti con PIN'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          onDetect: (capture) {
+            for (final barcode in capture.barcodes) {
+              final raw = barcode.rawValue;
+              if (raw != null && raw.isNotEmpty) {
+                _handleRawQr(raw);
+                break;
+              }
+            }
+          },
+        ),
+        // Viewfinder reticle overlay
+        IgnorePointer(
+          child: Center(
+            child: Container(
+              width: 240,
+              height: 240,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: Colors.tealAccent.withValues(alpha: 0.85), width: 3),
+              ),
+            ),
+          ),
+        ),
+        // Camera controls (torch + switch camera) + hint
+        Positioned(
+          left: 16,
+          right: 16,
+          bottom: 20,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  IconButton.filledTonal(
+                    tooltip: 'Torcia',
+                    icon: Icon(_torchOn ? Icons.flash_on : Icons.flash_off),
+                    onPressed: () {
+                      _scannerCtrl.toggleTorch();
+                      setState(() => _torchOn = !_torchOn);
+                    },
+                  ),
+                  const SizedBox(width: 14),
+                  IconButton.filledTonal(
+                    tooltip: 'Cambia fotocamera',
+                    icon: const Icon(Icons.cameraswitch),
+                    onPressed: () => _scannerCtrl.switchCamera(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.black87,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  widget.serverConfigOnly
+                      ? 'Inquadra il QR "Server LAN" mostrato sul PC.'
+                      : widget.controllerModeOnly
+                          ? 'Inquadra il QR Controller dentro un gioco sul PC (o usa PIN).'
+                          : 'Riconosce automaticamente: Login PC, Joystick LAN e Server URL.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildManualPinForm() {
@@ -386,12 +757,12 @@ class _QrApproveScannerScreenState extends State<QrApproveScannerScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const Text(
-            'Connessione Joystick senza fotocamera',
+            'Connessione Joystick via PIN (senza fotocamera)',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 6),
           const Text(
-            'Sul PC apri un gioco, clicca l\'icona Gamepad in alto e copia IP, Porta e PIN a 6 cifre:',
+            'Sul PC apri un gioco, clicca l\'icona Gamepad in alto e inserisci IP, Porta e PIN a 6 cifre:',
             style: TextStyle(fontSize: 13, color: Colors.white70),
           ),
           const SizedBox(height: 16),
@@ -430,124 +801,84 @@ class _QrApproveScannerScreenState extends State<QrApproveScannerScreen> {
     );
   }
 
+  Widget _buildPasteForm() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Incolla codice QR copiato dal PC',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _pasteCtrl,
+            maxLines: 4,
+            decoration: const InputDecoration(
+              hintText: '{"v":1,"t":"qr_auth",...}',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: () => _handleRawQr(_pasteCtrl.text),
+            icon: const Icon(Icons.check),
+            label: const Text('Usa codice'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.controllerModeOnly
-              ? 'Joystick PC (QR o PIN)'
-              : 'Inquadra QR (Login PC o Joystick)',
+          widget.serverConfigOnly
+              ? 'Scansiona QR Server'
+              : widget.controllerModeOnly
+                  ? 'Joystick PC (QR / PIN)'
+                  : 'Scanner QR Universale',
         ),
-        actions: [
-          if (Platform.isAndroid)
-            TextButton.icon(
-              onPressed: () => setState(() => _manualMode = !_manualMode),
-              icon: Icon(_manualMode ? Icons.qr_code_scanner : Icons.pin_outlined),
-              label: Text(_manualMode ? 'Usa QR' : 'Usa PIN'),
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            child: SegmentedButton<_ScannerTab>(
+              segments: [
+                if (Platform.isAndroid)
+                  const ButtonSegment(
+                    value: _ScannerTab.camera,
+                    icon: Icon(Icons.qr_code_scanner, size: 18),
+                    label: Text('QR'),
+                  ),
+                const ButtonSegment(
+                  value: _ScannerTab.pin,
+                  icon: Icon(Icons.pin_outlined, size: 18),
+                  label: Text('PIN Pad'),
+                ),
+                const ButtonSegment(
+                  value: _ScannerTab.paste,
+                  icon: Icon(Icons.paste, size: 18),
+                  label: Text('Codice'),
+                ),
+              ],
+              selected: {_tab},
+              onSelectionChanged: (sel) => setState(() => _tab = sel.first),
             ),
+          ),
+          Expanded(
+            child: switch (_tab) {
+              _ScannerTab.camera => _buildCameraView(),
+              _ScannerTab.pin => _buildManualPinForm(),
+              _ScannerTab.paste => _buildPasteForm(),
+            },
+          ),
         ],
       ),
-      body: Platform.isAndroid
-          ? (_manualMode
-              ? _buildManualPinForm()
-              : Stack(
-                  children: [
-                    MobileScanner(
-                      controller: _scannerCtrl,
-                      errorBuilder: (context, error, _) => Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.videocam_off, size: 48, color: Colors.amberAccent),
-                              const SizedBox(height: 12),
-                              Text(
-                                'Fotocamera non disponibile (${error.errorCode.name})',
-                                style: const TextStyle(fontWeight: FontWeight.bold),
-                                textAlign: TextAlign.center,
-                              ),
-                              if (error.errorDetails?.message != null) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  error.errorDetails!.message!,
-                                  style: const TextStyle(fontSize: 12, color: Colors.white60),
-                                  textAlign: TextAlign.center,
-                                ),
-                              ],
-                              const SizedBox(height: 16),
-                              Wrap(
-                                spacing: 10,
-                                runSpacing: 8,
-                                alignment: WrapAlignment.center,
-                                children: [
-                                  OutlinedButton.icon(
-                                    onPressed: () => _scannerCtrl.start(),
-                                    icon: const Icon(Icons.refresh),
-                                    label: const Text('Riprova Fotocamera'),
-                                  ),
-                                  FilledButton.icon(
-                                    onPressed: () => setState(() => _manualMode = true),
-                                    icon: const Icon(Icons.pin_outlined),
-                                    label: const Text('Connetti con PIN'),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      onDetect: (capture) {
-                        for (final barcode in capture.barcodes) {
-                          final raw = barcode.rawValue;
-                          if (raw != null) {
-                            _handlePayload(raw);
-                            break;
-                          }
-                        }
-                      },
-                    ),
-                    Align(
-                      alignment: Alignment.bottomCenter,
-                      child: Container(
-                        margin: const EdgeInsets.all(20),
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: Colors.black87,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          widget.controllerModeOnly
-                              ? 'Inquadra il QR sul PC oppure tocca "Usa PIN" in alto.'
-                              : 'Inquadra il QR di Login PC oppure il QR Controller.',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 13),
-                        ),
-                      ),
-                    ),
-                  ],
-                ))
-          : Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text('Incolla il payload QR (modalità test desktop):'),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _manualCtrl,
-                    maxLines: 3,
-                    decoration: const InputDecoration(border: OutlineInputBorder()),
-                  ),
-                  const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: () => _handlePayload(_manualCtrl.text.trim()),
-                    child: const Text('Conferma Payload'),
-                  ),
-                ],
-              ),
-            ),
     );
   }
 }

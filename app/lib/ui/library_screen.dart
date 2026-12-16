@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../data/local_store.dart';
 import '../emulator/gba_keys.dart';
@@ -10,6 +11,7 @@ import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/controller_udp.dart';
 import '../services/presence_service.dart';
+import '../services/qr_protocol.dart';
 import '../services/sync_service.dart';
 import 'auth_screen.dart';
 import 'branch_manager_screen.dart';
@@ -256,6 +258,107 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  Future<void> _updateServerUrl(String newUrl) async {
+    final s = _session;
+    if (s == null) return;
+    final updated = AuthSession(
+      serverUrl: newUrl,
+      accessToken: s.accessToken,
+      refreshToken: s.refreshToken,
+      userId: s.userId,
+      email: s.email,
+      deviceId: s.deviceId,
+      deviceName: s.deviceName,
+      platform: s.platform,
+    );
+    await widget.localStore.saveSession(updated);
+    widget.presenceService.connect(updated);
+    if (mounted) setState(() => _session = updated);
+    unawaited(_flushOfflineSaves(silent: true));
+  }
+
+  Future<void> _showServerConfigQrOnDesktop() async {
+    final ips = await UdpControllerReceiver.discoverLocalLanIPv4();
+    if (!mounted) return;
+    if (ips.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Nessun IP LAN rilevato su questo PC.')),
+      );
+      return;
+    }
+    var selectedIp = ips.first;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final url = 'http://$selectedIp:8080';
+          final qrData = QrServerConfigPayload(
+            serverUrl: url,
+            label: Platform.localHostname,
+          ).encode();
+          return AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.qr_code_2, color: Colors.tealAccent),
+                SizedBox(width: 8),
+                Text('QR Server LAN per Telefono'),
+              ],
+            ),
+            content: SizedBox(
+              width: 340,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Inquadra dal telefono per aggiornare subito l\'indirizzo del server quando cambi Wi-Fi o Hotspot:',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 13),
+                  ),
+                  if (ips.length > 1) ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      alignment: WrapAlignment.center,
+                      children: ips
+                          .map((ip) => ChoiceChip(
+                                label: Text(ip, style: const TextStyle(fontSize: 11)),
+                                selected: selectedIp == ip,
+                                onSelected: (_) => setDialogState(() => selectedIp = ip),
+                              ))
+                          .toList(),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    padding: const EdgeInsets.all(14),
+                    child: QrImageView(
+                      data: qrData,
+                      size: 210,
+                      errorCorrectionLevel: QrErrorCorrectLevel.M,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  SelectableText(
+                    url,
+                    style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.tealAccent),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Chiudi')),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   void _showLicenses() {
     showDialog<void>(
       context: context,
@@ -279,9 +382,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
       appBar: AppBar(
         title: const Text('GBA LinkSync'),
         actions: [
+          if (Platform.isLinux)
+            IconButton(
+              tooltip: 'Mostra QR indirizzo Server LAN per il telefono',
+              icon: const Icon(Icons.qr_code_2),
+              onPressed: _showServerConfigQrOnDesktop,
+            ),
           if (Platform.isAndroid)
             IconButton(
-              tooltip: 'Usa telefono come Joystick PC (inquadra QR)',
+              tooltip: 'Usa telefono come Joystick PC (QR / PIN)',
               icon: const Icon(Icons.sports_esports_outlined),
               onPressed: () => Navigator.push(
                 context,
@@ -290,18 +399,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     api: widget.api,
                     session: _session,
                     controllerModeOnly: true,
+                    onServerUrlUpdated: _updateServerUrl,
                   ),
                 ),
               ),
             ),
-          if (_session != null)
+          if (Platform.isAndroid || _session != null)
             IconButton(
-              tooltip: 'Collega un PC con QR Code',
+              tooltip: 'Scanner QR Universale (Login PC / Joystick / Server)',
               icon: const Icon(Icons.qr_code_scanner),
               onPressed: () => Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) => QrApproveScannerScreen(api: widget.api, session: _session),
+                  builder: (_) => QrApproveScannerScreen(
+                    api: widget.api,
+                    session: _session,
+                    onServerUrlUpdated: _updateServerUrl,
+                  ),
                 ),
               ),
             ),
