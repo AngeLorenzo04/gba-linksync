@@ -6,7 +6,8 @@ BUNDLE_SRC="$ROOT_DIR/app/build/linux/x64/release/bundle"
 INSTALL_DIR="$HOME/.local/share/gba-linksync"
 BIN_DIR="$HOME/.local/bin"
 APPS_DIR="$HOME/.local/share/applications"
-ICONS_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
+ICONS_256_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
+ICONS_512_DIR="$HOME/.local/share/icons/hicolor/512x512/apps"
 
 if [ ! -x "$BUNDLE_SRC/gba_linksync" ]; then
   echo "==> Release bundle not found, building Linux release first..."
@@ -15,11 +16,13 @@ fi
 
 echo "==> Installing GBA LinkSync desktop bundle to $INSTALL_DIR..."
 rm -rf "$INSTALL_DIR"
-mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$APPS_DIR" "$ICONS_DIR"
+mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$APPS_DIR" "$ICONS_256_DIR" "$ICONS_512_DIR"
 cp -a "$BUNDLE_SRC/." "$INSTALL_DIR/"
 
-# Install scalable SVG icon
-cp "$ROOT_DIR/scripts/gba-linksync.svg" "$ICONS_DIR/gba-linksync.svg"
+# Install high-res PNG icons and remove old placeholder SVG if present
+rm -f "$HOME/.local/share/icons/hicolor/scalable/apps/gba-linksync.svg"
+cp "$ROOT_DIR/scripts/gba-linksync-256.png" "$ICONS_256_DIR/gba-linksync.png"
+cp "$ROOT_DIR/scripts/gba-linksync-512.png" "$ICONS_512_DIR/gba-linksync.png"
 
 # Create CLI symlink in ~/.local/bin/gba-linksync
 cat > "$BIN_DIR/gba-linksync" <<EOF
