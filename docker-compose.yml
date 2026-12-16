@@ -1,0 +1,40 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-linksync}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-linksync_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-linksync}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-linksync} -d ${POSTGRES_DB:-linksync}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: "8080"
+      DATABASE_URL: postgres://${POSTGRES_USER:-linksync}:${POSTGRES_PASSWORD:-linksync_dev_password}@postgres:5432/${POSTGRES_DB:-linksync}?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:-dev-change-me-in-production-32bytes!}
+      BLOB_DIR: /data/blobs
+      PUBLIC_SERVER_URL: ${PUBLIC_SERVER_URL:-http://localhost:8080}
+    ports:
+      - "${SERVER_PORT:-8080}:8080"
+    volumes:
+      - blobdata:/data/blobs
+
+volumes:
+  pgdata:
+  blobdata:
