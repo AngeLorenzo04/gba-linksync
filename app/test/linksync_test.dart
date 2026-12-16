@@ -8,6 +8,7 @@ import 'package:gba_linksync/emulator/gba_keys.dart';
 import 'package:gba_linksync/emulator/mgba_ffi.dart';
 import 'package:gba_linksync/models/models.dart';
 import 'package:gba_linksync/services/controller_udp.dart';
+import 'package:gba_linksync/services/qr_protocol.dart';
 import 'package:gba_linksync/ui/conflict_dialog.dart';
 
 void main() {
@@ -80,6 +81,62 @@ void main() {
       expect(changes.last, 0);
       expect(rx.isConnected, isFalse);
       rx.stop();
+    });
+  });
+
+  group('Unified QR Protocol (Auth, Controller, Server Config)', () {
+    test('round-trips QrAuthPayload and checks expiration', () {
+      final future = DateTime.now().toUtc().add(const Duration(seconds: 90));
+      final payload = QrAuthPayload(
+        sessionId: 'sess-123',
+        challenge: 'chal-xyz',
+        serverUrl: 'http://192.168.0.231:8080/',
+        deviceName: 'Ubuntu Desktop',
+        expiresAt: future,
+      );
+      final parsed = LinkSyncQrPayload.tryParse(payload.encode());
+      expect(parsed, isA<QrAuthPayload>());
+      final auth = parsed as QrAuthPayload;
+      expect(auth.sessionId, 'sess-123');
+      expect(auth.challenge, 'chal-xyz');
+      expect(auth.serverUrl, 'http://192.168.0.231:8080');
+      expect(auth.deviceName, 'Ubuntu Desktop');
+      expect(auth.isExpired, isFalse);
+
+      final expired = QrAuthPayload(
+        sessionId: 's',
+        challenge: 'c',
+        serverUrl: 'http://192.168.0.231:8080',
+        expiresAt: DateTime.now().toUtc().subtract(const Duration(seconds: 5)),
+      );
+      expect(expired.isExpired, isTrue);
+    });
+
+    test('round-trips QrControllerPayload with multiple LAN IPs and PIN token', () {
+      const pad = QrControllerPayload(
+        ips: ['192.168.0.231', '10.0.0.5'],
+        port: 41234,
+        token: 654321,
+        gameTitle: 'YUGIOHWWE',
+      );
+      final parsed = LinkSyncQrPayload.tryParse(pad.encode());
+      expect(parsed, isA<QrControllerPayload>());
+      final decoded = parsed as QrControllerPayload;
+      expect(decoded.primaryIp, '192.168.0.231');
+      expect(decoded.ips, ['192.168.0.231', '10.0.0.5']);
+      expect(decoded.port, 41234);
+      expect(decoded.token, 654321);
+    });
+
+    test('round-trips QrServerConfigPayload and rejects malformed input', () {
+      const cfg = QrServerConfigPayload(serverUrl: 'http://192.168.0.231:8080/', label: 'Casa');
+      final parsed = LinkSyncQrPayload.tryParse(cfg.encode());
+      expect(parsed, isA<QrServerConfigPayload>());
+      expect((parsed as QrServerConfigPayload).serverUrl, 'http://192.168.0.231:8080');
+
+      expect(LinkSyncQrPayload.tryParse('not json'), isNull);
+      expect(LinkSyncQrPayload.tryParse('{"t":"unknown"}'), isNull);
+      expect(LinkSyncQrPayload.tryParse('{"t":"srv_cfg","srv":"ftp://bad"}'), isNull);
     });
   });
 
