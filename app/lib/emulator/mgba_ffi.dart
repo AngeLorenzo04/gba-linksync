@@ -113,9 +113,14 @@ class MgbaBridgeBindings {
 
     final candidates = <String>[
       ?overridePath,
-      'libmgba_bridge.so',
-      '../native/mgba_bridge/build-linux/libmgba_bridge.so',
-      'native/mgba_bridge/build-linux/libmgba_bridge.so',
+      if (Platform.isWindows) ...[
+        'mgba_bridge.dll',
+        '../native/mgba_bridge/build-windows/Release/mgba_bridge.dll',
+      ] else ...[
+        'libmgba_bridge.so',
+        '../native/mgba_bridge/build-linux/libmgba_bridge.so',
+        'native/mgba_bridge/build-linux/libmgba_bridge.so',
+      ],
     ];
 
     Object? lastErr;

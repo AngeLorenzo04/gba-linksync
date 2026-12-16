@@ -164,7 +164,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
           },
         );
         _ownsUdpReceiver = true;
-      } else if (Platform.isLinux) {
+      } else if (Platform.isLinux || Platform.isWindows) {
         // Use a readable 6-digit PIN as session token so manual PIN pairing works too
         final pinToken = 100000 + Random.secure().nextInt(900000);
         final rx = UdpControllerReceiver(

@@ -382,7 +382,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       appBar: AppBar(
         title: const Text('GBA LinkSync'),
         actions: [
-          if (Platform.isLinux)
+          if (Platform.isLinux || Platform.isWindows)
             IconButton(
               tooltip: 'Mostra QR indirizzo Server LAN per il telefono',
               icon: const Icon(Icons.qr_code_2),

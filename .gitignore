@@ -17,6 +17,7 @@ app/build/
 app/.dart_tool/
 app/.flutter-plugins*
 app/linux/flutter/ephemeral/
+app/windows/flutter/ephemeral/
 app/android/.gradle/
 app/android/.cxx/
 app/android/build/

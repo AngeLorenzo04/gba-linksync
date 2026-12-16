@@ -39,12 +39,18 @@ target_include_directories(mgba_bridge
         ${CMAKE_CURRENT_BINARY_DIR}/mgba_build/include
 )
 
-target_link_libraries(mgba_bridge PRIVATE mgba m)
+target_link_libraries(mgba_bridge PRIVATE mgba)
+if(UNIX)
+    target_link_libraries(mgba_bridge PRIVATE m)
+endif()
 
 # Always optimize emulation core even when Flutter runs in Debug mode
 if(NOT MSVC)
     target_compile_options(mgba PRIVATE -O3)
     target_compile_options(mgba_bridge PRIVATE -O3)
+else()
+    target_compile_options(mgba PRIVATE /O2)
+    target_compile_options(mgba_bridge PRIVATE /O2)
 endif()
 
 option(BUILD_SMOKE_TEST "Build standalone C smoke test" ON)
