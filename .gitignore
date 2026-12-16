@@ -18,6 +18,7 @@ app/.flutter-plugins*
 app/linux/flutter/ephemeral/
 app/android/.gradle/
 app/android/.cxx/
+app/android/build/
 app/android/local.properties
 
 # OS / IDE
