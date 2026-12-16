@@ -9,6 +9,7 @@
 gba_bios.bin
 
 # Build artifacts
+dist/
 native/mgba_bridge/build*/
 server/bin/
 server/data/
