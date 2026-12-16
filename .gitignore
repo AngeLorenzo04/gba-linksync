@@ -1,0 +1,28 @@
+# Never commit ROMs, BIOS, or personal save files
+*.gba
+*.gb
+*.gbc
+*.sav
+*.srm
+*.ss*
+*.state
+gba_bios.bin
+
+# Build artifacts
+native/mgba_bridge/build*/
+server/bin/
+server/data/
+app/build/
+app/.dart_tool/
+app/.flutter-plugins*
+app/linux/flutter/ephemeral/
+app/android/.gradle/
+app/android/.cxx/
+app/android/local.properties
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+*.log
+.env
