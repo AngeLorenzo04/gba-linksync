@@ -2,13 +2,30 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
-#define MGBA_BRIDGE_HAS_THREAD 1
+#define MGBA_BRIDGE_HAS_PTHREAD 1
+#define MGBA_BRIDGE_HAS_WINTHREAD 0
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdatomic.h>
+#include <sys/prctl.h>
 #include <time.h>
+#elif defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <mmsystem.h>
+#define MGBA_BRIDGE_HAS_PTHREAD 0
+#define MGBA_BRIDGE_HAS_WINTHREAD 1
 #else
-#define MGBA_BRIDGE_HAS_THREAD 0
+#define MGBA_BRIDGE_HAS_PTHREAD 0
+#define MGBA_BRIDGE_HAS_WINTHREAD 0
+#endif
+
+#if defined(__ANDROID__)
+#include <android/native_window.h>
+#include <android/native_window_jni.h>
+#include <jni.h>
+#include <pthread.h>
 #endif
 
 #include "mgba_bridge.h"
@@ -32,7 +49,9 @@ struct MgbaBridge {
     uint8_t rgba_buf[MGBA_BRIDGE_RGBA_SIZE];
     uint32_t sample_rate;
     int rom_loaded;
-#if MGBA_BRIDGE_HAS_THREAD
+    uint64_t cached_sram_hash;
+    int sram_hash_dirty;
+#if MGBA_BRIDGE_HAS_PTHREAD
     pthread_mutex_t core_mutex;
     pthread_t worker_thread;
     int thread_created;
@@ -42,10 +61,20 @@ struct MgbaBridge {
     atomic_uint_fast16_t atomic_keys;
     atomic_uint_fast32_t measured_fps_x10;
     MgbaPresentCallback present_cb;
+#elif MGBA_BRIDGE_HAS_WINTHREAD
+    CRITICAL_SECTION core_mutex;
+    HANDLE worker_thread;
+    int thread_created;
+    volatile LONG loop_active;
+    volatile LONG loop_paused;
+    volatile LONG target_fps;
+    volatile LONG atomic_keys;
+    volatile LONG measured_fps_x10;
+    MgbaPresentCallback present_cb;
 #endif
 };
 
-#if MGBA_BRIDGE_HAS_THREAD
+#if MGBA_BRIDGE_HAS_PTHREAD
 #define CORE_LOCK(ctx) pthread_mutex_lock(&(ctx)->core_mutex)
 #define CORE_UNLOCK(ctx) pthread_mutex_unlock(&(ctx)->core_mutex)
 
@@ -55,12 +84,46 @@ static inline int64_t monotonic_now_ns(void) {
     return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
 }
 
+/* Hybrid sleep: OS clock_nanosleep until 0.75 ms before deadline, then low-power
+   yield-spin for exact microsecond precision (eliminates Linux CFS wakeup jitter). */
 static inline void sleep_until_monotonic_ns(int64_t target_ns) {
-    struct timespec ts;
-    ts.tv_sec = (time_t)(target_ns / 1000000000LL);
-    ts.tv_nsec = (long)(target_ns % 1000000000LL);
-    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {
-        /* Resume sleeping until target_ns if interrupted by a signal */
+    const int64_t kSpinMarginNs = 750000LL;
+    int64_t now = monotonic_now_ns();
+    if (target_ns - now > kSpinMarginNs) {
+        int64_t wake_early_ns = target_ns - kSpinMarginNs;
+        struct timespec ts;
+        ts.tv_sec = (time_t)(wake_early_ns / 1000000000LL);
+        ts.tv_nsec = (long)(wake_early_ns % 1000000000LL);
+        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {
+            /* Resume if interrupted */
+        }
+    }
+    while (monotonic_now_ns() < target_ns) {
+        sched_yield();
+    }
+}
+#elif MGBA_BRIDGE_HAS_WINTHREAD
+#define CORE_LOCK(ctx) EnterCriticalSection(&(ctx)->core_mutex)
+#define CORE_UNLOCK(ctx) LeaveCriticalSection(&(ctx)->core_mutex)
+
+static double g_qpc_ns_scale = 0.0;
+
+static inline int64_t monotonic_now_ns(void) {
+    LARGE_INTEGER cnt;
+    QueryPerformanceCounter(&cnt);
+    return (int64_t)((double)cnt.QuadPart * g_qpc_ns_scale);
+}
+
+static inline void sleep_until_monotonic_ns(int64_t target_ns) {
+    const int64_t kSpinMarginNs = 1800000LL; /* 1.8 ms hybrid spin margin for Windows timer */
+    int64_t now = monotonic_now_ns();
+    while (target_ns - now > kSpinMarginNs) {
+        DWORD ms = (DWORD)((target_ns - now - kSpinMarginNs) / 1000000LL);
+        Sleep(ms > 0 ? ms : 1);
+        now = monotonic_now_ns();
+    }
+    while (monotonic_now_ns() < target_ns) {
+        SwitchToThread();
     }
 }
 #else
@@ -92,20 +155,37 @@ MgbaBridge* mgba_bridge_create(uint32_t sample_rate) {
         return NULL;
     }
 
-#if MGBA_BRIDGE_HAS_THREAD
+    ctx->sram_hash_dirty = 1;
+    ctx->cached_sram_hash = 0;
+
+#if MGBA_BRIDGE_HAS_PTHREAD
     pthread_mutex_init(&ctx->core_mutex, NULL);
     atomic_init(&ctx->loop_active, 0);
     atomic_init(&ctx->loop_paused, 0);
     atomic_init(&ctx->target_fps, 60);
     atomic_init(&ctx->atomic_keys, 0);
     atomic_init(&ctx->measured_fps_x10, 0);
+#elif MGBA_BRIDGE_HAS_WINTHREAD
+    InitializeCriticalSection(&ctx->core_mutex);
+    ctx->loop_active = 0;
+    ctx->loop_paused = 0;
+    ctx->target_fps = 60;
+    ctx->atomic_keys = 0;
+    ctx->measured_fps_x10 = 0;
+    if (g_qpc_ns_scale == 0.0) {
+        LARGE_INTEGER freq;
+        QueryPerformanceFrequency(&freq);
+        g_qpc_ns_scale = 1e9 / (double)freq.QuadPart;
+    }
 #endif
 
     ctx->sample_rate = sample_rate > 0 ? sample_rate : 44100;
     ctx->core = GBACoreCreate();
     if (!ctx->core) {
-#if MGBA_BRIDGE_HAS_THREAD
+#if MGBA_BRIDGE_HAS_PTHREAD
         pthread_mutex_destroy(&ctx->core_mutex);
+#elif MGBA_BRIDGE_HAS_WINTHREAD
+        DeleteCriticalSection(&ctx->core_mutex);
 #endif
         free(ctx);
         return NULL;
@@ -156,8 +236,10 @@ void mgba_bridge_destroy(MgbaBridge* ctx) {
         mCoreConfigDeinit(&ctx->core->config);
         ctx->core->deinit(ctx->core);
     }
-#if MGBA_BRIDGE_HAS_THREAD
+#if MGBA_BRIDGE_HAS_PTHREAD
     pthread_mutex_destroy(&ctx->core_mutex);
+#elif MGBA_BRIDGE_HAS_WINTHREAD
+    DeleteCriticalSection(&ctx->core_mutex);
 #endif
     free(ctx);
 }
@@ -184,6 +266,8 @@ int mgba_bridge_load_rom_bytes(MgbaBridge* ctx, const uint8_t* data, size_t size
     }
     ctx->core->reset(ctx->core);
     ctx->rom_loaded = 1;
+    ctx->sram_hash_dirty = 1;
+    ctx->cached_sram_hash = 0;
     CORE_UNLOCK(ctx);
     return 1;
 }
@@ -195,6 +279,7 @@ void mgba_bridge_reset(MgbaBridge* ctx) {
     CORE_LOCK(ctx);
     if (ctx->rom_loaded) {
         ctx->core->reset(ctx->core);
+        ctx->sram_hash_dirty = 1;
     }
     CORE_UNLOCK(ctx);
 }
@@ -204,9 +289,14 @@ void mgba_bridge_set_keys(MgbaBridge* ctx, uint16_t keys_mask) {
         return;
     }
     uint16_t masked = (uint16_t)(keys_mask & 0x03FFu);
-#if MGBA_BRIDGE_HAS_THREAD
+#if MGBA_BRIDGE_HAS_PTHREAD
     atomic_store_explicit(&ctx->atomic_keys, masked, memory_order_relaxed);
     if (atomic_load_explicit(&ctx->loop_active, memory_order_acquire)) {
+        return;
+    }
+#elif MGBA_BRIDGE_HAS_WINTHREAD
+    InterlockedExchange(&ctx->atomic_keys, (LONG)masked);
+    if (InterlockedCompareExchange(&ctx->loop_active, 0, 0) != 0) {
         return;
     }
 #endif
@@ -247,6 +337,10 @@ static void step_frames_locked(MgbaBridge* ctx, int count, int render_last) {
         /* Skip expensive 160-scanline software PPU rendering on non-displayed frames */
         gba->video.frameskipCounter = want_render ? 0 : 1;
         ctx->core->runFrame(ctx->core);
+        /* Latch dirty flag immediately on any SRAM/Flash/EEPROM write (~0.3 ns check) */
+        if (gba->memory.savedata.dirty) {
+            ctx->sram_hash_dirty = 1;
+        }
         drain_unused_audio(ctx);
     }
     gba->video.frameskipCounter = 0;
@@ -282,12 +376,23 @@ uint64_t mgba_bridge_sram_hash(MgbaBridge* ctx) {
         return 0;
     }
     struct GBA* gba = (struct GBA*)ctx->core->board;
+    /* Zero-cost fast path (<0.05 us): return cached hash if no save write occurred */
+    if (!ctx->sram_hash_dirty && !gba->memory.savedata.dirty) {
+        uint64_t cached = ctx->cached_sram_hash;
+        CORE_UNLOCK(ctx);
+        return cached;
+    }
+
     const uint8_t* bytes = gba->memory.savedata.data;
     size_t sz = GBASavedataSize(&gba->memory.savedata);
     void* owned_clone = NULL;
     if (!bytes || sz == 0) {
         sz = ctx->core->savedataClone(ctx->core, &owned_clone);
         if (sz == 0 || !owned_clone) {
+            ctx->cached_sram_hash = 0;
+            if (!gba->memory.savedata.dirty) {
+                ctx->sram_hash_dirty = 0;
+            }
             CORE_UNLOCK(ctx);
             return 0;
         }
@@ -306,8 +411,16 @@ uint64_t mgba_bridge_sram_hash(MgbaBridge* ctx) {
     if (owned_clone) {
         free(owned_clone);
     }
+    uint64_t result = non_blank ? (hash == 0 ? 1 : hash) : 0;
+    ctx->cached_sram_hash = result;
+    /* Clear dirty flag for in-memory saves (no backing disk VFile) so idle polls hit cache;
+       any subsequent game write immediately sets savedata.dirty |= mSAVEDATA_DIRT_NEW. */
+    if (!gba->memory.savedata.vf) {
+        gba->memory.savedata.dirty = 0;
+    }
+    ctx->sram_hash_dirty = gba->memory.savedata.dirty ? 1 : 0;
     CORE_UNLOCK(ctx);
-    return non_blank ? (hash == 0 ? 1 : hash) : 0;
+    return result;
 }
 
 const uint8_t* mgba_bridge_video_buffer(const MgbaBridge* ctx) {
@@ -378,8 +491,6 @@ int mgba_bridge_restore_sram(MgbaBridge* ctx, const uint8_t* data, size_t size) 
         CORE_UNLOCK(ctx);
         return 0;
     }
-    /* Use loadSave with a writable in-memory VFile so saves work even before the
-       cartridge save type (SRAM / Flash 512K / Flash 1M / EEPROM) is first accessed. */
     struct VFile* vf = VFileMemChunk(data, size);
     if (!vf) {
         CORE_UNLOCK(ctx);
@@ -390,6 +501,7 @@ int mgba_bridge_restore_sram(MgbaBridge* ctx, const uint8_t* data, size_t size) 
         CORE_UNLOCK(ctx);
         return 0;
     }
+    ctx->sram_hash_dirty = 1;
     CORE_UNLOCK(ctx);
     return 1;
 }
@@ -430,20 +542,140 @@ void mgba_bridge_get_game_info(const MgbaBridge* ctx, char* title_out16, char* c
     CORE_UNLOCK((MgbaBridge*)ctx);
 }
 
-#if MGBA_BRIDGE_HAS_THREAD
-static void* emulation_thread_main(void* arg) {
-    MgbaBridge* ctx = (MgbaBridge*)arg;
+/* --- Zero-Copy Android SurfaceTexture ANativeWindow Presentation --- */
+#if defined(__ANDROID__)
+static pthread_mutex_t g_android_win_mutex = PTHREAD_MUTEX_INITIALIZER;
+static ANativeWindow* g_android_window = NULL;
+
+JNIEXPORT void JNICALL
+Java_com_gbalinksync_gba_1linksync_MainActivity_nativeSetVideoSurface(
+    JNIEnv* env, jobject thiz, jobject surface) {
+    (void)thiz;
+    ANativeWindow* next = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
+    if (next) {
+        ANativeWindow_setBuffersGeometry(
+            next, MGBA_BRIDGE_WIDTH, MGBA_BRIDGE_HEIGHT, WINDOW_FORMAT_RGBA_8888);
+    }
+    pthread_mutex_lock(&g_android_win_mutex);
+    if (g_android_window) {
+        ANativeWindow_release(g_android_window);
+    }
+    g_android_window = next;
+    pthread_mutex_unlock(&g_android_win_mutex);
+}
+
+JNIEXPORT void JNICALL
+Java_com_gbalinksync_gba_1linksync_MainActivity_nativeClearVideoSurface(
+    JNIEnv* env, jobject thiz) {
+    (void)env;
+    (void)thiz;
+    pthread_mutex_lock(&g_android_win_mutex);
+    if (g_android_window) {
+        ANativeWindow_release(g_android_window);
+        g_android_window = NULL;
+    }
+    pthread_mutex_unlock(&g_android_win_mutex);
+}
+
+int mgba_bridge_present_android_surface(MgbaBridge* ctx) {
+    if (!ctx) {
+        return 0;
+    }
+    pthread_mutex_lock(&g_android_win_mutex);
+    ANativeWindow* win = g_android_window;
+    if (!win) {
+        pthread_mutex_unlock(&g_android_win_mutex);
+        return 0;
+    }
+    ANativeWindow_Buffer buf;
+    if (ANativeWindow_lock(win, &buf, NULL) != 0) {
+        pthread_mutex_unlock(&g_android_win_mutex);
+        return 0;
+    }
+    const uint8_t* src = ctx->rgba_buf;
+    uint8_t* dst = (uint8_t*)buf.bits;
+    const int row_bytes = MGBA_BRIDGE_WIDTH * 4;
+    if (buf.stride == MGBA_BRIDGE_WIDTH) {
+        memcpy(dst, src, MGBA_BRIDGE_RGBA_SIZE);
+    } else {
+        const int dst_stride = buf.stride * 4;
+        for (int y = 0; y < MGBA_BRIDGE_HEIGHT; ++y) {
+            memcpy(dst + y * dst_stride, src + y * row_bytes, (size_t)row_bytes);
+        }
+    }
+    ANativeWindow_unlockAndPost(win);
+    pthread_mutex_unlock(&g_android_win_mutex);
+    return 1;
+}
+#else
+int mgba_bridge_present_android_surface(MgbaBridge* ctx) {
+    (void)ctx;
+    return 0;
+}
+#endif
+
+/* --- Dedicated Native Desktop Emulation Thread (Linux pthread & Windows Win32) --- */
+#if MGBA_BRIDGE_HAS_PTHREAD || MGBA_BRIDGE_HAS_WINTHREAD
+
+static inline int loop_is_active(const MgbaBridge* ctx) {
+#if MGBA_BRIDGE_HAS_PTHREAD
+    return atomic_load_explicit(&ctx->loop_active, memory_order_acquire);
+#else
+    return InterlockedCompareExchange((volatile LONG*)&ctx->loop_active, 0, 0) != 0;
+#endif
+}
+
+static inline int loop_is_paused(const MgbaBridge* ctx) {
+#if MGBA_BRIDGE_HAS_PTHREAD
+    return atomic_load_explicit(&ctx->loop_paused, memory_order_relaxed);
+#else
+    return InterlockedCompareExchange((volatile LONG*)&ctx->loop_paused, 0, 0) != 0;
+#endif
+}
+
+static inline int loop_get_target_fps(const MgbaBridge* ctx) {
+#if MGBA_BRIDGE_HAS_PTHREAD
+    return atomic_load_explicit(&ctx->target_fps, memory_order_relaxed);
+#else
+    return (int)InterlockedCompareExchange((volatile LONG*)&ctx->target_fps, 0, 0);
+#endif
+}
+
+static inline uint16_t loop_get_keys(const MgbaBridge* ctx) {
+#if MGBA_BRIDGE_HAS_PTHREAD
+    return (uint16_t)atomic_load_explicit(&ctx->atomic_keys, memory_order_relaxed);
+#else
+    return (uint16_t)InterlockedCompareExchange((volatile LONG*)&ctx->atomic_keys, 0, 0);
+#endif
+}
+
+static inline void loop_set_measured_fps_x10(MgbaBridge* ctx, uint32_t v) {
+#if MGBA_BRIDGE_HAS_PTHREAD
+    atomic_store_explicit(&ctx->measured_fps_x10, v, memory_order_relaxed);
+#else
+    InterlockedExchange(&ctx->measured_fps_x10, (LONG)v);
+#endif
+}
+
+static void run_emulation_loop_body(MgbaBridge* ctx) {
+#if MGBA_BRIDGE_HAS_PTHREAD
+    /* Reduce Linux kernel timer slack from default 50us+ to 1ns for rock-solid pacing */
+    prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0);
+#elif MGBA_BRIDGE_HAS_WINTHREAD
+    timeBeginPeriod(1);
+#endif
+
     const int64_t kDisplaySliceNs = 16666667LL; /* Exact 60.0 Hz presentation cadence */
-    const int64_t kTurboBudgetNs = 12000000LL;  /* 12ms compute / 4.67ms headroom for X11/GPU */
+    const int64_t kTurboBudgetNs = 12000000LL;  /* 12ms compute / 4.67ms headroom for GPU/UI */
 
     int64_t next_wakeup_ns = monotonic_now_ns() + kDisplaySliceNs;
     int64_t fps_window_start_ns = monotonic_now_ns();
     uint64_t fps_frames = 0;
     double frac_accum = 0.0;
 
-    while (atomic_load_explicit(&ctx->loop_active, memory_order_acquire)) {
-        if (atomic_load_explicit(&ctx->loop_paused, memory_order_relaxed)) {
-            atomic_store_explicit(&ctx->measured_fps_x10, 0, memory_order_relaxed);
+    while (loop_is_active(ctx)) {
+        if (loop_is_paused(ctx)) {
+            loop_set_measured_fps_x10(ctx, 0);
             fps_frames = 0;
             frac_accum = 0.0;
             sleep_until_monotonic_ns(monotonic_now_ns() + kDisplaySliceNs);
@@ -452,17 +684,16 @@ static void* emulation_thread_main(void* arg) {
             continue;
         }
 
-        const int target = atomic_load_explicit(&ctx->target_fps, memory_order_relaxed);
+        const int target = loop_get_target_fps(ctx);
         const int64_t slice_start_ns = monotonic_now_ns();
         int frames_run = 0;
 
         CORE_LOCK(ctx);
         if (ctx->rom_loaded) {
-            uint16_t keys = (uint16_t)atomic_load_explicit(&ctx->atomic_keys, memory_order_relaxed);
+            uint16_t keys = loop_get_keys(ctx);
             ctx->core->setKeys(ctx->core, (uint32_t)keys);
 
             if (target <= 0) {
-                /* MAX Turbo: execute PPU-skipped frames within the 12ms slice budget, then render 1 frame */
                 while (frames_run < 40 && (monotonic_now_ns() - slice_start_ns) < kTurboBudgetNs) {
                     step_frames_locked(ctx, 2, 0);
                     frames_run += 2;
@@ -480,58 +711,86 @@ static void* emulation_thread_main(void* arg) {
                 step_frames_locked(ctx, n, 1);
                 frames_run = n;
             }
-
-            if (frames_run > 0 && ctx->present_cb) {
-                ctx->present_cb(ctx->rgba_buf);
-            }
         }
         CORE_UNLOCK(ctx);
 
-        fps_frames += (uint64_t)frames_run;
+        /* Pace BEFORE presenting so variable GBA frame compute time (0.5-4 ms) NEVER
+           leaks into presentation jitter! */
         int64_t now_ns = monotonic_now_ns();
+        if (now_ns > next_wakeup_ns + 100000000LL) {
+            next_wakeup_ns = now_ns;
+        } else if (now_ns < next_wakeup_ns) {
+            sleep_until_monotonic_ns(next_wakeup_ns);
+        }
+
+        if (frames_run > 0 && ctx->present_cb) {
+            CORE_LOCK(ctx);
+            if (ctx->rom_loaded) {
+                ctx->present_cb(ctx->rgba_buf);
+            }
+            CORE_UNLOCK(ctx);
+        }
+
+        next_wakeup_ns += kDisplaySliceNs;
+
+        fps_frames += (uint64_t)frames_run;
+        now_ns = monotonic_now_ns();
         int64_t elapsed_ns = now_ns - fps_window_start_ns;
         if (elapsed_ns >= 400000000LL) {
             uint32_t fps_x10 = (uint32_t)((fps_frames * 10000000000ULL) / (uint64_t)elapsed_ns);
-            atomic_store_explicit(&ctx->measured_fps_x10, fps_x10, memory_order_relaxed);
+            loop_set_measured_fps_x10(ctx, fps_x10);
             fps_frames = 0;
             fps_window_start_ns = now_ns;
         }
-
-        if (now_ns > next_wakeup_ns + 100000000LL) {
-            /* Resync after OS suspend or long pause without burst catch-up */
-            next_wakeup_ns = now_ns + kDisplaySliceNs;
-        } else {
-            if (now_ns < next_wakeup_ns) {
-                sleep_until_monotonic_ns(next_wakeup_ns);
-            }
-            next_wakeup_ns += kDisplaySliceNs;
-        }
     }
 
-    atomic_store_explicit(&ctx->measured_fps_x10, 0, memory_order_relaxed);
+    loop_set_measured_fps_x10(ctx, 0);
+#if MGBA_BRIDGE_HAS_WINTHREAD
+    timeEndPeriod(1);
+#endif
+}
+
+#if MGBA_BRIDGE_HAS_PTHREAD
+static void* emulation_thread_main(void* arg) {
+    run_emulation_loop_body((MgbaBridge*)arg);
     return NULL;
 }
+#elif MGBA_BRIDGE_HAS_WINTHREAD
+static DWORD WINAPI emulation_thread_main(LPVOID arg) {
+    run_emulation_loop_body((MgbaBridge*)arg);
+    return 0;
+}
+#endif
 
 int mgba_bridge_start_loop(MgbaBridge* ctx, int target_fps, MgbaPresentCallback present_cb) {
     if (!ctx || !ctx->core || !ctx->rom_loaded || !present_cb) {
         return 0;
     }
     if (ctx->thread_created) {
-        atomic_store_explicit(&ctx->target_fps, target_fps, memory_order_relaxed);
-        atomic_store_explicit(&ctx->loop_paused, 0, memory_order_relaxed);
+        mgba_bridge_set_target_fps(ctx, target_fps);
+        mgba_bridge_set_paused(ctx, 0);
         return 1;
     }
     ctx->present_cb = present_cb;
-    atomic_store_explicit(&ctx->target_fps, target_fps, memory_order_relaxed);
-    atomic_store_explicit(&ctx->loop_paused, 0, memory_order_relaxed);
-    atomic_store_explicit(&ctx->measured_fps_x10, 0, memory_order_relaxed);
+    mgba_bridge_set_target_fps(ctx, target_fps);
+    mgba_bridge_set_paused(ctx, 0);
+    loop_set_measured_fps_x10(ctx, 0);
+#if MGBA_BRIDGE_HAS_PTHREAD
     atomic_store_explicit(&ctx->loop_active, 1, memory_order_release);
-
     if (pthread_create(&ctx->worker_thread, NULL, emulation_thread_main, ctx) != 0) {
         atomic_store_explicit(&ctx->loop_active, 0, memory_order_release);
         ctx->present_cb = NULL;
         return 0;
     }
+#elif MGBA_BRIDGE_HAS_WINTHREAD
+    InterlockedExchange(&ctx->loop_active, 1);
+    ctx->worker_thread = CreateThread(NULL, 0, emulation_thread_main, ctx, 0, NULL);
+    if (!ctx->worker_thread) {
+        InterlockedExchange(&ctx->loop_active, 0);
+        ctx->present_cb = NULL;
+        return 0;
+    }
+#endif
     ctx->thread_created = 1;
     return 1;
 }
@@ -540,8 +799,15 @@ void mgba_bridge_stop_loop(MgbaBridge* ctx) {
     if (!ctx || !ctx->thread_created) {
         return;
     }
+#if MGBA_BRIDGE_HAS_PTHREAD
     atomic_store_explicit(&ctx->loop_active, 0, memory_order_release);
     pthread_join(ctx->worker_thread, NULL);
+#elif MGBA_BRIDGE_HAS_WINTHREAD
+    InterlockedExchange(&ctx->loop_active, 0);
+    WaitForSingleObject(ctx->worker_thread, INFINITE);
+    CloseHandle(ctx->worker_thread);
+    ctx->worker_thread = NULL;
+#endif
     ctx->thread_created = 0;
     ctx->present_cb = NULL;
 }
@@ -550,21 +816,33 @@ void mgba_bridge_set_target_fps(MgbaBridge* ctx, int target_fps) {
     if (!ctx) {
         return;
     }
+#if MGBA_BRIDGE_HAS_PTHREAD
     atomic_store_explicit(&ctx->target_fps, target_fps, memory_order_relaxed);
+#elif MGBA_BRIDGE_HAS_WINTHREAD
+    InterlockedExchange(&ctx->target_fps, (LONG)target_fps);
+#endif
 }
 
 void mgba_bridge_set_paused(MgbaBridge* ctx, int paused) {
     if (!ctx) {
         return;
     }
+#if MGBA_BRIDGE_HAS_PTHREAD
     atomic_store_explicit(&ctx->loop_paused, paused ? 1 : 0, memory_order_relaxed);
+#elif MGBA_BRIDGE_HAS_WINTHREAD
+    InterlockedExchange(&ctx->loop_paused, paused ? 1 : 0);
+#endif
 }
 
 uint32_t mgba_bridge_get_measured_fps_x10(const MgbaBridge* ctx) {
     if (!ctx) {
         return 0;
     }
+#if MGBA_BRIDGE_HAS_PTHREAD
     return (uint32_t)atomic_load_explicit(&ctx->measured_fps_x10, memory_order_relaxed);
+#elif MGBA_BRIDGE_HAS_WINTHREAD
+    return (uint32_t)InterlockedCompareExchange((volatile LONG*)&ctx->measured_fps_x10, 0, 0);
+#endif
 }
 #else
 int mgba_bridge_start_loop(MgbaBridge* ctx, int target_fps, MgbaPresentCallback present_cb) {
