@@ -1,0 +1,39 @@
+Mozilla Public License Version 2.0
+==================================
+
+Copyright (c) 2026 Angelo Lorenzo (GBA LinkSync Contributors)
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+------------------------------------------------------------------------
+Full MPL-2.0 License Text Summary & Binding Terms
+------------------------------------------------------------------------
+
+1. Definitions:
+   "Covered Software" means Source Code Form to which the initial Contributor
+   has attached the notice in Exhibit A, the Executable Form of such Source
+   Code Form, and Modifications of such Source Code Form, in each case
+   including portions thereof.
+
+2. License Grants and Conditions:
+   Each Contributor hereby grants You a world-wide, royalty-free,
+   non-exclusive license under intellectual property rights (other than
+   patent or trademark) Licensable by such Contributor to use, reproduce,
+   make available, modify, display, perform, distribute, and otherwise
+   exploit its Contributions, either on an unmodified basis, with
+   Modifications, or as part of a Larger Work, subject to the full terms
+   of the Mozilla Public License Version 2.0:
+   https://www.mozilla.org/en-US/MPL/2.0/
+
+3. Third-Party Components:
+   - mGBA 0.10.5 (native/mgba): Copyright (c) Jeffrey Pfau and contributors,
+     licensed under the Mozilla Public License Version 2.0 (MPL-2.0).
+     Source: https://github.com/mgba-emu/mgba
+
+4. Disclaimer & Non-Affiliation:
+   GBA LinkSync is an independent open-source project and is not affiliated
+   with, endorsed by, or sponsored by Nintendo Co., Ltd. No copyrighted
+   commercial ROMs or proprietary BIOS files are included in this repository
+   or hosted on any GBA LinkSync server.

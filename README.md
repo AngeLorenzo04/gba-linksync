@@ -180,7 +180,9 @@ cd ..
 
 ---
 
-## Nota Legale & Licenze
+## Nota Legale, Privacy & Licenze
 
-- **Nessuna ROM commerciale e nessun BIOS proprietario** sono inclusi nel repository o trasmessi al server.
-- Il core di emulazione **[mGBA 0.10.5](https://github.com/mgba-emu/mgba)** (Copyright Jeffrey Pfau) è integrato come submodule sotto licenza **Mozilla Public License 2.0 (MPL-2.0)**.
+- **Progetto indipendente open-source:** GBA LinkSync non è affiliato, approvato né sponsorizzato da Nintendo Co., Ltd.
+- **Nessuna ROM commerciale e nessun BIOS proprietario** sono inclusi nel repository o ospitati sui server di GBA LinkSync. Progettato per giochi homebrew e backup personali; il sync opzionale delle ROM usa esclusivamente la cartella privata (`drive.appdata`) del Google Drive personale dell'utente.
+- **Licenza:** rilasciato sotto **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)**. Il core di emulazione **[mGBA 0.10.5](https://github.com/mgba-emu/mgba)** (Copyright Jeffrey Pfau) è integrato come submodule sotto licenza **MPL-2.0**.
+- **Privacy & Cancellazione Dati:** leggi l'informativa completa in **[PRIVACY.md](PRIVACY.md)**. Puoi eliminare permanentemente il tuo account e tutti i salvataggi dal cloud in qualsiasi momento direttamente dall'app (**Account → Elimina account e dati**).
