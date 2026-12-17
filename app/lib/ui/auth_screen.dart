@@ -13,6 +13,7 @@ import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/google_drive_service.dart';
 import '../services/qr_protocol.dart';
+import 'app_theme.dart';
 import 'controller_view.dart';
 
 class AuthScreen extends StatefulWidget {
@@ -281,12 +282,12 @@ class _AuthScreenState extends State<AuthScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
                     color: SupabaseConfig.isSupabaseUrl(_serverCtrl.text)
-                        ? Colors.tealAccent.withValues(alpha: 0.12)
+                        ? AppColors.accent.withValues(alpha: 0.12)
                         : Colors.amberAccent.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                       color: SupabaseConfig.isSupabaseUrl(_serverCtrl.text)
-                          ? Colors.tealAccent.withValues(alpha: 0.35)
+                          ? AppColors.accent.withValues(alpha: 0.35)
                           : Colors.amberAccent.withValues(alpha: 0.35),
                     ),
                   ),
@@ -297,7 +298,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             ? Icons.cloud_done_outlined
                             : Icons.dns_outlined,
                         color: SupabaseConfig.isSupabaseUrl(_serverCtrl.text)
-                            ? Colors.tealAccent
+                            ? AppColors.accent
                             : Colors.amberAccent,
                         size: 20,
                       ),
@@ -373,7 +374,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
-                              color: _remainingSeconds <= 20 ? Colors.amberAccent : Colors.tealAccent,
+                              color: _remainingSeconds <= 20 ? Colors.amberAccent : AppColors.accent,
                             ),
                           ),
                           const SizedBox(height: 12),
@@ -506,11 +507,11 @@ class _AuthScreenState extends State<AuthScreen> {
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: Colors.teal.withValues(alpha: 0.2),
+                      color: AppColors.primary.withValues(alpha: 0.2),
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Colors.tealAccent.withValues(alpha: 0.5)),
+                      border: Border.all(color: AppColors.accent.withValues(alpha: 0.5)),
                     ),
-                    child: Text(_infoMessage!, style: const TextStyle(color: Colors.tealAccent)),
+                    child: Text(_infoMessage!, style: const TextStyle(color: AppColors.accent)),
                   ),
                 ],
                 if (_error != null) ...[
@@ -865,7 +866,7 @@ class _QrApproveScannerScreenState extends State<QrApproveScannerScreen> with Wi
               height: 240,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: Colors.tealAccent.withValues(alpha: 0.85), width: 3),
+                border: Border.all(color: AppColors.accent.withValues(alpha: 0.85), width: 3),
               ),
             ),
           ),

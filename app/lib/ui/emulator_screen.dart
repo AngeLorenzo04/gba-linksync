@@ -18,6 +18,7 @@ import '../services/desktop_window.dart';
 import '../services/presence_service.dart';
 import '../services/qr_protocol.dart';
 import '../services/sync_service.dart';
+import 'app_theme.dart';
 import 'branch_manager_screen.dart';
 import 'conflict_dialog.dart';
 import 'controller_view.dart';
@@ -451,7 +452,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
           return AlertDialog(
             title: const Row(
               children: [
-                Icon(Icons.sports_esports, color: Colors.tealAccent),
+                Icon(Icons.sports_esports, color: AppColors.accent),
                 SizedBox(width: 8),
                 Text('Collega Telefono come Joystick'),
               ],
@@ -501,7 +502,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                     style: const TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.bold,
-                      color: Colors.tealAccent,
+                      color: AppColors.accent,
                     ),
                   ),
                 ],
@@ -943,9 +944,16 @@ class _EmulatorScreenState extends State<EmulatorScreen>
           decoration: borderless
               ? const BoxDecoration(color: Colors.black)
               : BoxDecoration(
-                  color: const Color(0xFF0A0A0E),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: Colors.white12),
+                  color: const Color(0xFF0A0812),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.accent.withValues(alpha: 0.35), width: 1.5),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.primary.withValues(alpha: 0.24),
+                      blurRadius: 28,
+                      spreadRadius: 1,
+                    ),
+                  ],
                 ),
           clipBehavior: borderless ? Clip.none : Clip.antiAlias,
           child: _nativeTextureId != null
@@ -1104,7 +1112,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
             right: 16,
             child: Center(
               child: Material(
-                color: Colors.teal.shade900,
+                color: const Color(0xFF2B1650),
                 elevation: 4,
                 borderRadius: BorderRadius.circular(24),
                 child: Padding(
@@ -1112,7 +1120,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.cloud_download, size: 16, color: Colors.tealAccent),
+                      const Icon(Icons.cloud_download, size: 16, color: AppColors.accent),
                       const SizedBox(width: 8),
                       const Text('Salvataggio Cloud più recente', style: TextStyle(fontSize: 12)),
                       const SizedBox(width: 8),
@@ -1144,11 +1152,11 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                   decoration: BoxDecoration(
                     color: Colors.black87,
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: Colors.tealAccent.withValues(alpha: 0.6)),
+                    border: Border.all(color: AppColors.accent.withValues(alpha: 0.6)),
                   ),
                   child: Text(
                     _syncToast,
-                    style: const TextStyle(fontSize: 12, color: Colors.tealAccent),
+                    style: const TextStyle(fontSize: 12, color: AppColors.accent),
                   ),
                 ),
               ),
@@ -1265,7 +1273,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                         Positioned(
                           right: 0,
                           top: 4,
-                          child: _buildActionButton('A', GbaKeys.a, Colors.tealAccent, size: 64),
+                          child: _buildActionButton('A', GbaKeys.a, AppColors.accent, size: 64),
                         ),
                       ],
                     ),
@@ -1337,7 +1345,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                         valueListenable: _fpsNotifier,
                         builder: (_, fps, _) => Text(
                           '${fps.toStringAsFixed(0)} FPS',
-                          style: const TextStyle(fontSize: 11, color: Colors.tealAccent),
+                          style: const TextStyle(fontSize: 11, color: AppColors.accent),
                         ),
                       ),
                     IconButton(icon: const Icon(Icons.call_split), onPressed: _openBranches),
@@ -1385,7 +1393,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                                 Positioned(
                                   right: 4,
                                   top: 8,
-                                  child: _buildActionButton('A', GbaKeys.a, Colors.tealAccent, size: 70),
+                                  child: _buildActionButton('A', GbaKeys.a, AppColors.accent, size: 70),
                                 ),
                               ],
                             ),
@@ -1415,7 +1423,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
   Widget _buildDesktopLayout() {
     if (_isFullscreen) {
       return Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: AppColors.bgDeep,
         body: MouseRegion(
           onHover: (_) {
             if (!_fullscreenHudVisible) setState(() => _fullscreenHudVisible = true);
@@ -1453,7 +1461,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.bold,
-                                  color: fps >= 80 ? Colors.cyanAccent : Colors.tealAccent,
+                                  color: fps >= 80 ? Colors.cyanAccent : AppColors.accent,
                                 ),
                               ),
                             ),
@@ -1493,7 +1501,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
     }
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: AppColors.bgDeep,
       appBar: AppBar(
         title: Row(
           children: [
@@ -1505,18 +1513,18 @@ class _EmulatorScreenState extends State<EmulatorScreen>
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: Colors.teal.withValues(alpha: 0.2),
-                  border: Border.all(color: Colors.tealAccent.withValues(alpha: 0.6)),
+                  color: AppColors.primary.withValues(alpha: 0.2),
+                  border: Border.all(color: AppColors.accent.withValues(alpha: 0.6)),
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.call_split, size: 14, color: Colors.tealAccent),
+                    const Icon(Icons.call_split, size: 14, color: AppColors.accent),
                     const SizedBox(width: 4),
                     Text(
                       _rom.activeBranchName,
-                      style: const TextStyle(fontSize: 12, color: Colors.tealAccent),
+                      style: const TextStyle(fontSize: 12, color: AppColors.accent),
                     ),
                   ],
                 ),
@@ -1536,7 +1544,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                 size: 16,
                 color: _targetFps != 60 || _turboTabHeld || _fastForwardHeld
                     ? Colors.amberAccent
-                    : Colors.tealAccent,
+                    : AppColors.accent,
               ),
               label: Text(
                 _speedLabel,
@@ -1564,7 +1572,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                       fontWeight: FontWeight.bold,
                       color: fps >= 80
                           ? Colors.cyanAccent
-                          : (fps >= 55 ? Colors.tealAccent : Colors.amberAccent),
+                          : (fps >= 55 ? AppColors.accent : Colors.amberAccent),
                     ),
                   ),
                 ),
@@ -1574,7 +1582,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 6),
               child: Chip(
-                avatar: Icon(Icons.sports_esports, size: 16, color: Colors.tealAccent),
+                avatar: Icon(Icons.sports_esports, size: 16, color: AppColors.accent),
                 label: Text('Joystick Android'),
               ),
             )
@@ -1700,7 +1708,7 @@ class _CrossDpadPainter extends CustomPainter {
       if (!active) return;
       canvas.drawRRect(
         RRect.fromRectAndRadius(r.deflate(3), const Radius.circular(8)),
-        Paint()..color = Colors.tealAccent.withValues(alpha: 0.55),
+        Paint()..color = AppColors.accent.withValues(alpha: 0.55),
       );
     }
 

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
+import 'app_theme.dart';
 
 enum ConflictAction { keepRemote, keepLocal, forkNewBranch }
 
@@ -97,14 +98,14 @@ class _ConflictDialogState extends State<ConflictDialog> {
                     title: 'Questo dispositivo',
                     subtitle: '${c.localSavBytes.length} B • ${c.localTimestamp.toLocal().toString().substring(0, 16)}',
                     screenshot: c.localScreenshotBytes,
-                    accent: Colors.tealAccent,
+                    accent: AppColors.accent,
                   ),
                   const SizedBox(width: 12),
                   _previewCard(
                     title: 'Cloud remoto',
                     subtitle: '${c.remoteHead.savSizeBytes} B • ${c.remoteHead.createdAt.toLocal().toString().substring(0, 16)}',
                     screenshot: c.remoteScreenshotBytes,
-                    accent: Colors.amberAccent,
+                    accent: AppColors.pinkHighlight,
                   ),
                 ],
               ),

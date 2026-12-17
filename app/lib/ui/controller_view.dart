@@ -7,6 +7,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../emulator/gba_keys.dart';
 import '../services/controller_udp.dart';
+import 'app_theme.dart';
 
 /// Eyes-free landscape GBA Controller Mode for Android:
 /// - Floating D-Pad on the left half (anchors wherever the left thumb touches)
@@ -293,7 +294,7 @@ class _ControllerViewScreenState extends State<ControllerViewScreen> {
                           ),
                           Padding(
                             padding: const EdgeInsets.only(bottom: 48),
-                            child: _roundButton('A', GbaKeys.a, Colors.tealAccent),
+                            child: _roundButton('A', GbaKeys.a, AppColors.accent),
                           ),
                         ],
                       ),
@@ -326,7 +327,7 @@ class _FloatingDpadPainter extends CustomPainter {
     canvas.drawCircle(c, 74, ringPaint);
 
     final knobPaint = Paint()
-      ..color = mask != 0 ? Colors.tealAccent : Colors.white38
+      ..color = mask != 0 ? AppColors.accent : Colors.white38
       ..style = PaintingStyle.fill;
     final knob = thumb ?? c;
     final clamped = (knob - c).distance > 58

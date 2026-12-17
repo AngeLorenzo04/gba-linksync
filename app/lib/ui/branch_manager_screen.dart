@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/sync_service.dart';
+import 'app_theme.dart';
 
 /// Git-style Save Time Machine & Branch Manager with responsive split desktop / mobile UI.
 class BranchManagerScreen extends StatefulWidget {
@@ -125,7 +126,7 @@ class _BranchManagerScreenState extends State<BranchManagerScreen> {
       builder: (ctx) => AlertDialog(
         title: const Row(
           children: [
-            Icon(Icons.call_split, color: Colors.tealAccent),
+            Icon(Icons.call_split, color: AppColors.accent),
             SizedBox(width: 8),
             Text('Crea nuovo Branch'),
           ],
@@ -320,7 +321,7 @@ class _BranchManagerScreenState extends State<BranchManagerScreen> {
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
           child: Row(
             children: [
-              const Icon(Icons.account_tree_outlined, size: 18, color: Colors.tealAccent),
+              const Icon(Icons.account_tree_outlined, size: 18, color: AppColors.accent),
               const SizedBox(width: 8),
               Text(
                 'Branch (${_branches.length})',
@@ -359,10 +360,10 @@ class _BranchManagerScreenState extends State<BranchManagerScreen> {
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(12),
                     color: isSelected
-                        ? Colors.teal.withValues(alpha: 0.22)
+                        ? AppColors.primary.withValues(alpha: 0.22)
                         : Colors.white.withValues(alpha: 0.04),
                     border: Border.all(
-                      color: isSelected ? Colors.tealAccent : Colors.white12,
+                      color: isSelected ? AppColors.accent : Colors.white12,
                       width: isSelected ? 1.5 : 1,
                     ),
                   ),
@@ -370,7 +371,7 @@ class _BranchManagerScreenState extends State<BranchManagerScreen> {
                     children: [
                       Icon(
                         b.name == 'main' ? Icons.commit : Icons.call_split,
-                        color: isSelected ? Colors.tealAccent : Colors.white60,
+                        color: isSelected ? AppColors.accent : Colors.white60,
                       ),
                       const SizedBox(width: 10),
                       Expanded(
@@ -391,7 +392,7 @@ class _BranchManagerScreenState extends State<BranchManagerScreen> {
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                     decoration: BoxDecoration(
-                                      color: Colors.tealAccent.withValues(alpha: 0.2),
+                                      color: AppColors.accent.withValues(alpha: 0.2),
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: const Text(
@@ -399,7 +400,7 @@ class _BranchManagerScreenState extends State<BranchManagerScreen> {
                                       style: TextStyle(
                                         fontSize: 10,
                                         fontWeight: FontWeight.bold,
-                                        color: Colors.tealAccent,
+                                        color: AppColors.accent,
                                       ),
                                     ),
                                   ),
@@ -519,21 +520,21 @@ class _BranchManagerScreenState extends State<BranchManagerScreen> {
                                     Container(
                                       width: 2,
                                       height: 14,
-                                      color: isHead ? Colors.transparent : Colors.tealAccent.withValues(alpha: 0.4),
+                                      color: isHead ? Colors.transparent : AppColors.accent.withValues(alpha: 0.4),
                                     ),
                                     Container(
                                       width: isHead ? 14 : 10,
                                       height: isHead ? 14 : 10,
                                       decoration: BoxDecoration(
                                         shape: BoxShape.circle,
-                                        color: isHead ? Colors.tealAccent : Colors.transparent,
-                                        border: Border.all(color: Colors.tealAccent, width: 2),
+                                        color: isHead ? AppColors.accent : Colors.transparent,
+                                        border: Border.all(color: AppColors.accent, width: 2),
                                       ),
                                     ),
                                     Expanded(
                                       child: Container(
                                         width: 2,
-                                        color: isLast ? Colors.transparent : Colors.tealAccent.withValues(alpha: 0.4),
+                                        color: isLast ? Colors.transparent : AppColors.accent.withValues(alpha: 0.4),
                                       ),
                                     ),
                                   ],
@@ -583,7 +584,7 @@ class _BranchManagerScreenState extends State<BranchManagerScreen> {
                                                       padding: const EdgeInsets.symmetric(
                                                           horizontal: 6, vertical: 2),
                                                       decoration: BoxDecoration(
-                                                        color: Colors.tealAccent.withValues(alpha: 0.2),
+                                                        color: AppColors.accent.withValues(alpha: 0.2),
                                                         borderRadius: BorderRadius.circular(4),
                                                       ),
                                                       child: const Text(
@@ -591,7 +592,7 @@ class _BranchManagerScreenState extends State<BranchManagerScreen> {
                                                         style: TextStyle(
                                                           fontSize: 10,
                                                           fontWeight: FontWeight.bold,
-                                                          color: Colors.tealAccent,
+                                                          color: AppColors.accent,
                                                         ),
                                                       ),
                                                     ),

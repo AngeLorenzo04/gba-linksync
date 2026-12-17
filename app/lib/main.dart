@@ -5,6 +5,7 @@ import 'services/api_client.dart';
 import 'services/google_drive_service.dart';
 import 'services/presence_service.dart';
 import 'services/sync_service.dart';
+import 'ui/app_theme.dart';
 import 'ui/library_screen.dart';
 
 Future<void> main() async {
@@ -45,20 +46,7 @@ class GbaLinkSyncApp extends StatelessWidget {
     return MaterialApp(
       title: 'GBA LinkSync',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.dark,
-        colorSchemeSeed: Colors.tealAccent,
-        scaffoldBackgroundColor: const Color(0xFF0B0F14),
-        cardTheme: CardThemeData(
-          color: const Color(0xFF131A23),
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-          ),
-        ),
-      ),
+      theme: AppTheme.dark,
       home: LibraryScreen(
         localStore: localStore,
         api: api,

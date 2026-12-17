@@ -16,6 +16,7 @@ import '../services/google_drive_service.dart';
 import '../services/presence_service.dart';
 import '../services/qr_protocol.dart';
 import '../services/sync_service.dart';
+import 'app_theme.dart';
 import 'auth_screen.dart';
 import 'branch_manager_screen.dart';
 import 'conflict_dialog.dart';
@@ -438,7 +439,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         builder: (ctx) => AlertDialog(
           title: const Row(
             children: [
-              Icon(Icons.verified_user_outlined, color: Colors.tealAccent),
+              Icon(Icons.verified_user_outlined, color: AppColors.accent),
               SizedBox(width: 8),
               Text('Account Sync'),
             ],
@@ -688,7 +689,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           return AlertDialog(
             title: const Row(
               children: [
-                Icon(Icons.qr_code_2, color: Colors.tealAccent),
+                Icon(Icons.qr_code_2, color: AppColors.accent),
                 SizedBox(width: 8),
                 Text('QR Server LAN per Telefono'),
               ],
@@ -734,7 +735,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   const SizedBox(height: 10),
                   SelectableText(
                     url,
-                    style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.tealAccent),
+                    style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.accent),
                   ),
                 ],
               ),
@@ -844,12 +845,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           gradient: const LinearGradient(
-            colors: [Color(0xFF10242B), Color(0xFF131D2D)],
+            colors: [AppColors.driveBannerStart, AppColors.driveBannerEnd],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: Colors.tealAccent.withValues(alpha: 0.28)),
+          border: Border.all(color: AppColors.accent.withValues(alpha: 0.28)),
         ),
         child: Row(
           children: [
@@ -857,10 +858,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
               width: 44,
               height: 44,
               decoration: BoxDecoration(
-                color: Colors.tealAccent.withValues(alpha: 0.14),
+                color: AppColors.accent.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Icon(Icons.add_to_drive, color: Colors.tealAccent, size: 24),
+              child: const Icon(Icons.add_to_drive, color: AppColors.accent, size: 24),
             ),
             const SizedBox(width: 14),
             const Expanded(
@@ -904,9 +905,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFF102026),
+        color: AppColors.driveBannerStart,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.tealAccent.withValues(alpha: 0.25)),
+        border: Border.all(color: AppColors.accent.withValues(alpha: 0.25)),
       ),
       child: Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
@@ -917,7 +918,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.cloud_done, color: Colors.tealAccent, size: 20),
+              const Icon(Icons.cloud_done, color: AppColors.accent, size: 20),
               const SizedBox(width: 10),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1016,7 +1017,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     fontSize: 9,
                     fontWeight: FontWeight.bold,
                     letterSpacing: 0.5,
-                    color: Colors.tealAccent,
+                    color: AppColors.accent,
                   ),
                 ),
               ),
@@ -1070,7 +1071,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             _miniBadge(
                               icon: Icons.call_split,
                               label: rom.activeBranchName,
-                              color: Colors.tealAccent,
+                              color: AppColors.accent,
                             ),
                             if (_driveSession != null)
                               inDrive
@@ -1100,7 +1101,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 if (statusText != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
-                    child: Text(statusText, style: const TextStyle(fontSize: 11, color: Colors.tealAccent)),
+                    child: Text(statusText, style: const TextStyle(fontSize: 11, color: AppColors.accent)),
                   ),
               ],
               const SizedBox(height: 10),
@@ -1141,7 +1142,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final statusText = _transferLabel[cloudRom.romSha256];
 
     return Card(
-      color: const Color(0xFF101925),
+      color: AppColors.cardCloudSurface,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
@@ -1281,17 +1282,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0E141C),
+        backgroundColor: AppColors.surfaceBar,
         title: Row(
           children: [
             Container(
-              width: 30,
-              height: 30,
+              width: 32,
+              height: 32,
               decoration: BoxDecoration(
-                color: Colors.tealAccent.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(8),
+                gradient: const LinearGradient(
+                  colors: [AppColors.primary, AppColors.pinkHighlight],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(10),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.primary.withValues(alpha: 0.4),
+                    blurRadius: 10,
+                  ),
+                ],
               ),
-              child: const Icon(Icons.sports_esports, color: Colors.tealAccent, size: 18),
+              child: const Icon(Icons.sports_esports, color: Colors.white, size: 18),
             ),
             const SizedBox(width: 10),
             const Text('GBA LinkSync', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -1341,7 +1352,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             tooltip: _session == null ? 'Accedi / QR Login' : 'Account (${_session!.email})',
             icon: Icon(
               _session == null ? Icons.login : Icons.verified_user_outlined,
-              color: _session != null ? Colors.tealAccent : null,
+              color: _session != null ? AppColors.accent : null,
             ),
             onPressed: _openAuth,
           ),
@@ -1385,7 +1396,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ),
                     for (final active in _remoteActive)
                       MaterialBanner(
-                        backgroundColor: Colors.teal.shade900,
+                        backgroundColor: const Color(0xFF2B1650),
                         leading: const Icon(Icons.sports_esports),
                         content: Text(
                           'Stai giocando a "${active.gameTitle}" su ${active.platform}. Vuoi continuare qui e usare il telefono come joystick?',
@@ -1404,7 +1415,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                       child: Row(
                         children: [
-                          const Icon(Icons.videogame_asset, size: 18, color: Colors.tealAccent),
+                          const Icon(Icons.videogame_asset, size: 18, color: AppColors.accent),
                           const SizedBox(width: 8),
                           Text(
                             'I tuoi giochi (${_library.length})',
@@ -1419,7 +1430,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           ? Container(
                               padding: const EdgeInsets.all(28),
                               decoration: BoxDecoration(
-                                color: const Color(0xFF131A23),
+                                color: AppColors.cardSurface,
                                 borderRadius: BorderRadius.circular(18),
                                 border: Border.all(color: Colors.white10),
                               ),
