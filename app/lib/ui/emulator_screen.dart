@@ -67,6 +67,8 @@ class _EmulatorScreenState extends State<EmulatorScreen>
   int _frameSkip = 0;
   bool _smoothFilter = false;
   bool _showFps = true;
+  bool _audioMuted = false;
+  double _audioVolume = 0.85;
   double _controlsOpacity = 0.72;
   bool _turboTabHeld = false;
   bool _isFullscreen = false;
@@ -130,12 +132,44 @@ class _EmulatorScreenState extends State<EmulatorScreen>
     final prefs = await widget.localStore.loadPrefs();
     final savedFps = prefs['target_fps'];
     final savedSmooth = prefs['smooth_filter'];
+    final savedMuted = prefs['audio_muted'];
+    final savedVol = prefs['audio_volume'];
     if (!mounted) return;
     setState(() {
       if (savedFps is int) _targetFps = savedFps;
       if (savedSmooth is bool) _smoothFilter = savedSmooth;
+      if (savedMuted is bool) _audioMuted = savedMuted;
+      if (savedVol is num) _audioVolume = savedVol.toDouble().clamp(0.0, 1.0);
     });
+    _syncAudioConfig();
     _syncNativeLoopConfig();
+  }
+
+  void _syncAudioConfig() {
+    final emu = _emu;
+    if (emu == null) return;
+    emu.setAudioVolume((_audioMuted || _paused) ? 0.0 : _audioVolume);
+  }
+
+  Future<void> _toggleAudioMute() async {
+    setState(() => _audioMuted = !_audioMuted);
+    _syncAudioConfig();
+    final prefs = await widget.localStore.loadPrefs();
+    prefs['audio_muted'] = _audioMuted;
+    await widget.localStore.savePrefs(prefs);
+  }
+
+  Future<void> _setAudioVolume(double vol) async {
+    final clamped = vol.clamp(0.0, 1.0);
+    setState(() {
+      _audioVolume = clamped;
+      if (clamped > 0 && _audioMuted) _audioMuted = false;
+    });
+    _syncAudioConfig();
+    final prefs = await widget.localStore.loadPrefs();
+    prefs['audio_volume'] = _audioVolume;
+    prefs['audio_muted'] = _audioMuted;
+    await widget.localStore.savePrefs(prefs);
   }
 
   int _computeEffectiveNativeTargetFps() {
@@ -149,6 +183,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
   }
 
   void _syncNativeLoopConfig() {
+    _syncAudioConfig();
     if (!_usingNativeLoop) return;
     _emu?.setNativeTargetFps(_computeEffectiveNativeTargetFps());
     _emu?.setNativePaused(_paused);
@@ -212,6 +247,8 @@ class _EmulatorScreenState extends State<EmulatorScreen>
       }
 
       _emu = emu;
+      emu.setAudioVolume(_audioMuted ? 0.0 : _audioVolume);
+      emu.setAudioEnabled(true);
       _nativeTextureId = await DesktopWindow.getVideoTextureId();
       _sessionStart = DateTime.now();
       _fpsWindowStart = DateTime.now();
@@ -816,6 +853,42 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                   setSheetState(() {});
                 },
               ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      _audioMuted || _audioVolume == 0
+                          ? Icons.volume_off_rounded
+                          : Icons.volume_up_rounded,
+                      color: _audioMuted ? Colors.white38 : AppColors.accent,
+                    ),
+                    onPressed: () {
+                      _toggleAudioMute();
+                      setSheetState(() {});
+                    },
+                  ),
+                  Expanded(
+                    child: Text(
+                      _audioMuted
+                          ? 'Audio disattivato (Muto)'
+                          : 'Volume Audio (${(_audioVolume * 100).round()}%)',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+              Slider(
+                value: _audioMuted ? 0.0 : _audioVolume,
+                min: 0.0,
+                max: 1.0,
+                divisions: 20,
+                onChanged: (v) {
+                  _setAudioVolume(v);
+                  setSheetState(() {});
+                },
+              ),
               if (Platform.isAndroid) ...[
                 const SizedBox(height: 6),
                 Text(
@@ -896,6 +969,15 @@ class _EmulatorScreenState extends State<EmulatorScreen>
         _toggleFullscreen(false);
         return true;
       }
+      if (event.logicalKey == LogicalKeyboardKey.keyM) {
+        _toggleAudioMute();
+        _showSyncToast(
+          _audioMuted
+              ? 'Audio disattivato'
+              : 'Audio attivo (${(_audioVolume * 100).round()}%)',
+        );
+        return true;
+      }
     }
 
     if (_paused) return false;
@@ -969,7 +1051,13 @@ class _EmulatorScreenState extends State<EmulatorScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+      _emu?.setAudioEnabled(false);
       _saveLocalImmediately(note: 'Auto-save in background');
+    } else if (state == AppLifecycleState.resumed) {
+      if (!_paused) {
+        _syncAudioConfig();
+        _emu?.setAudioEnabled(true);
+      }
     }
   }
 
@@ -1263,12 +1351,24 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                     ],
                   ),
                 ),
-                // Top-right: Settings + Pause + R
+                // Top-right: Audio + Settings + Pause + R
                 Positioned(
                   top: 6,
                   right: 10,
                   child: Row(
                     children: [
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        style: IconButton.styleFrom(backgroundColor: Colors.black45),
+                        icon: Icon(
+                          _audioMuted || _audioVolume == 0
+                              ? Icons.volume_off_rounded
+                              : Icons.volume_up_rounded,
+                          size: 18,
+                        ),
+                        onPressed: _toggleAudioMute,
+                      ),
+                      const SizedBox(width: 4),
                       IconButton(
                         visualDensity: VisualDensity.compact,
                         style: IconButton.styleFrom(backgroundColor: Colors.black45),
@@ -1280,7 +1380,10 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                         visualDensity: VisualDensity.compact,
                         style: IconButton.styleFrom(backgroundColor: Colors.black45),
                         icon: Icon(_paused ? Icons.play_arrow : Icons.pause, size: 18),
-                        onPressed: () => setState(() => _paused = !_paused),
+                        onPressed: () {
+                          setState(() => _paused = !_paused);
+                          _syncNativeLoopConfig();
+                        },
                       ),
                       const SizedBox(width: 6),
                       _buildPillButton('R', GbaKeys.r, width: 72, height: 34),
@@ -1391,6 +1494,14 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                           style: const TextStyle(fontSize: 11, color: AppColors.accent),
                         ),
                       ),
+                    IconButton(
+                      icon: Icon(
+                        _audioMuted || _audioVolume == 0
+                            ? Icons.volume_off_rounded
+                            : Icons.volume_up_rounded,
+                      ),
+                      onPressed: _toggleAudioMute,
+                    ),
                     IconButton(icon: const Icon(Icons.call_split), onPressed: _openBranches),
                     IconButton(icon: const Icon(Icons.tune), onPressed: _openEmulationSettings),
                   ],
@@ -1414,7 +1525,10 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                           _buildPillButton('L', GbaKeys.l, width: 92, height: 38),
                           IconButton.filledTonal(
                             icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
-                            onPressed: () => setState(() => _paused = !_paused),
+                            onPressed: () {
+                              setState(() => _paused = !_paused);
+                              _syncNativeLoopConfig();
+                            },
                           ),
                           _buildPillButton('R', GbaKeys.r, width: 92, height: 38),
                         ],
@@ -1525,6 +1639,17 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                           ),
                         ),
                         const SizedBox(width: 4),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: _audioMuted ? 'Attiva Audio (M)' : 'Muta Audio (M)',
+                          icon: Icon(
+                            _audioMuted || _audioVolume == 0
+                                ? Icons.volume_off_rounded
+                                : Icons.volume_up_rounded,
+                            size: 18,
+                          ),
+                          onPressed: _toggleAudioMute,
+                        ),
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           tooltip: 'Esci da Fullscreen (F11 / Esc)',
@@ -1646,6 +1771,16 @@ class _EmulatorScreenState extends State<EmulatorScreen>
             onPressed: _openBranches,
           ),
           IconButton(
+            tooltip: _audioMuted ? 'Attiva Audio (M)' : 'Muta Audio (M)',
+            icon: Icon(
+              _audioMuted || _audioVolume == 0
+                  ? Icons.volume_off_rounded
+                  : Icons.volume_up_rounded,
+              color: _audioMuted ? Colors.white38 : null,
+            ),
+            onPressed: _toggleAudioMute,
+          ),
+          IconButton(
             tooltip: 'Schermo intero (F11)',
             icon: const Icon(Icons.fullscreen),
             onPressed: () => _toggleFullscreen(true),
@@ -1678,7 +1813,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
               const Padding(
                 padding: EdgeInsets.only(bottom: 8),
                 child: Text(
-                  'Frecce = D-Pad • Z = A • X = B • A/S = L/R • Enter = Start • Backspace = Select • Spazio = 240 FPS • Tab = MAX • F11 = Fullscreen',
+                  'Frecce = D-Pad • Z = A • X = B • A/S = L/R • Enter = Start • Backspace = Select • Spazio = 240 FPS • Tab = MAX • M = Muto • F11 = Fullscreen',
                   style: TextStyle(fontSize: 11, color: Colors.white54),
                 ),
               ),

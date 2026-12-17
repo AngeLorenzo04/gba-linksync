@@ -97,6 +97,15 @@ typedef _GetMeasuredFpsX10Dart = int Function(ffi.Pointer<_MgbaBridgeOpaque> ctx
 typedef _PresentAndroidSurfaceNative = ffi.Int32 Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
 typedef _PresentAndroidSurfaceDart = int Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
 
+typedef _SetAudioEnabledNative = ffi.Int32 Function(ffi.Pointer<_MgbaBridgeOpaque> ctx, ffi.Int32 enabled);
+typedef _SetAudioEnabledDart = int Function(ffi.Pointer<_MgbaBridgeOpaque> ctx, int enabled);
+
+typedef _SetAudioVolumeNative = ffi.Void Function(ffi.Pointer<_MgbaBridgeOpaque> ctx, ffi.Float volume);
+typedef _SetAudioVolumeDart = void Function(ffi.Pointer<_MgbaBridgeOpaque> ctx, double volume);
+
+typedef _IsAudioActiveNative = ffi.Int32 Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
+typedef _IsAudioActiveDart = int Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
+
 typedef _CloneSramNative = ffi.Size Function(
   ffi.Pointer<_MgbaBridgeOpaque> ctx,
   ffi.Pointer<ffi.Pointer<ffi.Uint8>> outBuf,
@@ -141,6 +150,9 @@ class MgbaBridgeBindings {
   late final _SetPausedDart _setPaused;
   late final _GetMeasuredFpsX10Dart _getMeasuredFpsX10;
   late final _PresentAndroidSurfaceDart _presentAndroidSurface;
+  late final _SetAudioEnabledDart _setAudioEnabled;
+  late final _SetAudioVolumeDart _setAudioVolume;
+  late final _IsAudioActiveDart _isAudioActive;
   late final _CloneSramDart _cloneSram;
   late final _RestoreSramDart _restoreSram;
   late final _FreeDart _nativeFree;
@@ -168,6 +180,17 @@ class MgbaBridgeBindings {
     );
     _presentAndroidSurface = _lib.lookupFunction<_PresentAndroidSurfaceNative, _PresentAndroidSurfaceDart>(
       'mgba_bridge_present_android_surface',
+      isLeaf: true,
+    );
+    _setAudioEnabled = _lib.lookupFunction<_SetAudioEnabledNative, _SetAudioEnabledDart>(
+      'mgba_bridge_set_audio_enabled',
+    );
+    _setAudioVolume = _lib.lookupFunction<_SetAudioVolumeNative, _SetAudioVolumeDart>(
+      'mgba_bridge_set_audio_volume',
+      isLeaf: true,
+    );
+    _isAudioActive = _lib.lookupFunction<_IsAudioActiveNative, _IsAudioActiveDart>(
+      'mgba_bridge_is_audio_active',
       isLeaf: true,
     );
     _cloneSram = _lib.lookupFunction<_CloneSramNative, _CloneSramDart>('mgba_bridge_clone_sram');
@@ -332,6 +355,27 @@ class MgbaEmulator {
     final ctx = _ctx;
     if (ctx == null || ctx == ffi.nullptr) return false;
     return _bindings._presentAndroidSurface(ctx) == 1;
+  }
+
+  /// Starts or stops native low-latency stereo audio playback (PulseAudio/PipeWire/ALSA, WASAPI, AAudio).
+  bool setAudioEnabled(bool enabled) {
+    final ctx = _ctx;
+    if (ctx == null || ctx == ffi.nullptr) return false;
+    return _bindings._setAudioEnabled(ctx, enabled ? 1 : 0) == 1;
+  }
+
+  /// Adjusts master stereo volume in [0.0 .. 1.0] (lock-free).
+  void setAudioVolume(double volume) {
+    final ctx = _ctx;
+    if (ctx == null || ctx == ffi.nullptr) return;
+    _bindings._setAudioVolume(ctx, volume.clamp(0.0, 1.0));
+  }
+
+  /// Whether the native audio output device is currently active.
+  bool get isAudioActive {
+    final ctx = _ctx;
+    if (ctx == null || ctx == ffi.nullptr) return false;
+    return _bindings._isAudioActive(ctx) == 1;
   }
 
   /// Copies the current 240x160 RGBA8888 frame out of native memory (thread-safe).
