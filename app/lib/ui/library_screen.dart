@@ -1285,19 +1285,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
         backgroundColor: AppColors.surfaceBar,
         title: Row(
           children: [
-            Container(
+            Image.asset(
+              'assets/logo.png',
               width: 32,
               height: 32,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [AppColors.primary, AppColors.pinkHighlight],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+              filterQuality: FilterQuality.none,
+              errorBuilder: (_, _, _) => const Icon(
+                Icons.sports_esports,
+                color: AppColors.accent,
+                size: 22,
               ),
-              child: const Icon(Icons.sports_esports, color: Colors.white, size: 18),
             ),
             const SizedBox(width: 10),
             const Text('GBA LinkSync', style: TextStyle(fontWeight: FontWeight.bold)),

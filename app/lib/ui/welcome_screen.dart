@@ -202,39 +202,26 @@ class _WelcomeScreenState extends State<WelcomeScreen> with TickerProviderStateM
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          // Crisp Pulsing Neon Console Emblem (zero GPU blur cache churn)
+                          // Crisp Pulsing Pixel-Art Heart Gamepad Logo
                           AnimatedBuilder(
                             animation: _pulseCtrl,
                             builder: (_, child) {
                               final t = _pulseCtrl.value;
                               return Transform.scale(
-                                scale: 1.0 + 0.035 * t,
-                                child: Container(
-                                  width: 84,
-                                  height: 84,
-                                  decoration: BoxDecoration(
-                                    gradient: const LinearGradient(
-                                      colors: [
-                                        AppColors.primary,
-                                        AppColors.pinkHighlight,
-                                      ],
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                    ),
-                                    borderRadius: BorderRadius.circular(24),
-                                    border: Border.all(
-                                      color: Colors.white.withValues(alpha: 0.22 + 0.28 * t),
-                                      width: 2.0,
-                                    ),
-                                  ),
-                                  child: child,
-                                ),
+                                scale: 1.0 + 0.045 * t,
+                                child: child,
                               );
                             },
-                            child: const Icon(
-                              Icons.sports_esports_rounded,
-                              size: 46,
-                              color: Colors.white,
+                            child: Image.asset(
+                              'assets/logo.png',
+                              width: 96,
+                              height: 96,
+                              filterQuality: FilterQuality.none,
+                              errorBuilder: (_, _, _) => const Icon(
+                                Icons.sports_esports_rounded,
+                                size: 64,
+                                color: AppColors.accent,
+                              ),
                             ),
                           ),
                         const SizedBox(height: 22),
