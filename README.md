@@ -19,9 +19,9 @@
 | :---: | :---: |
 | ![Libreria e Google Drive Sync](assets/screenshots/library.png) | ![Gameplay Desktop su Apotris](assets/screenshots/gameplay_desktop.png) |
 
-| Risoluzione Conflitti Visiva (Git-style) | Upload ROM Compresso su Drive |
+| Save Time Machine & Branching (stile Git) | Risoluzione Conflitti Visiva |
 | :---: | :---: |
-| ![Risoluzione Conflitti con Screenshot](assets/screenshots/conflict_resolution.png) | ![Upload live su Google Drive](assets/screenshots/drive_upload.png) |
+| ![Save Time Machine e Branching](assets/screenshots/time_machine.png) | ![Risoluzione Conflitti con Screenshot](assets/screenshots/conflict_resolution.png) |
 
 *(Tutti gli screenshot mostrano esclusivamente giochi GBA homebrew open-source come [Apotris](https://akouzoukos.com/apotris/).)*
 
