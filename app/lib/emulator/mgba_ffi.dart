@@ -218,6 +218,12 @@ class MgbaEmulator {
     return _bindings._sramHash(ctx);
   }
 
+  /// Raw native pointer to the internal 240x160x4 RGBA8888 framebuffer (zero-copy for native GPU textures).
+  ffi.Pointer<ffi.Uint8> get videoBufferPointer {
+    final ctx = _ensureOpen();
+    return _bindings._videoBuffer(ctx);
+  }
+
   /// Copies the current 240x160 RGBA8888 frame into a reusable buffer (zero per-frame alloc).
   void copyRgbaFrameInto(Uint8List target) {
     final ctx = _ensureOpen();

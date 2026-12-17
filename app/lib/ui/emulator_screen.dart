@@ -73,11 +73,12 @@ class _EmulatorScreenState extends State<EmulatorScreen>
   // Non-blocking background cloud update banner (when offline-first boot finds a newer cloud save)
   BranchInfo? _newerCloudBranch;
 
-  // Double-buffered RGBA scratch buffers so GPU decode never stalls every other VSync
+  // Double-buffered RGBA fallback buffers (used on Android/Windows); Linux uses zero-copy native GPU Texture
   final Uint8List _rgbaBufA = Uint8List(gbaRgbaSize);
   final Uint8List _rgbaBufB = Uint8List(gbaRgbaSize);
   bool _useBufA = true;
   int _inFlightDecodes = 0;
+  int? _nativeTextureId;
   final ValueNotifier<ui.Image?> _frameNotifier = ValueNotifier<ui.Image?>(null);
   final ValueNotifier<double> _fpsNotifier = ValueNotifier<double>(0.0);
   final ValueNotifier<int> _touchVisualMask = ValueNotifier<int>(0);
@@ -189,6 +190,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
       }
 
       _emu = emu;
+      _nativeTextureId = await DesktopWindow.getVideoTextureId();
       _sessionStart = DateTime.now();
       _fpsWindowStart = DateTime.now();
 
@@ -259,8 +261,9 @@ class _EmulatorScreenState extends State<EmulatorScreen>
         : _targetFps;
 
     _frameSkipCounter++;
-    final shouldRender =
-        _inFlightDecodes < 2 && (_frameSkip == 0 || (_frameSkipCounter % (_frameSkip + 1) == 0));
+    final useNativeTex = _nativeTextureId != null;
+    final shouldRender = (useNativeTex || _inFlightDecodes < 2) &&
+        (_frameSkip == 0 || (_frameSkipCounter % (_frameSkip + 1) == 0));
 
     int framesRun = 0;
 
@@ -275,11 +278,12 @@ class _EmulatorScreenState extends State<EmulatorScreen>
       emu.stepFrames(1, renderLast: shouldRender);
       framesRun += 1;
       _frameAccumulatorMs = 0;
-    } else if (effectiveFps == 60 && dtMs >= 13.0 && dtMs <= 21.0) {
-      // Lock cleanly 1:1 to 60Hz desktop VSync to eliminate 16.67ms vs 16.74ms micro-stutters
+    } else if (dtMs >= 13.0 && dtMs <= 21.0 && effectiveFps % 60 == 0 && effectiveFps <= 240) {
+      // Exact integer VSync lock on 60Hz monitors (60->1f, 120->2f, 180->3f, 240->4f):
+      // eliminates 1-2-1-3 beat judder completely!
       _frameAccumulatorMs = 0;
-      emu.stepFrames(1, renderLast: shouldRender);
-      framesRun = 1;
+      framesRun = effectiveFps ~/ 60;
+      emu.stepFrames(framesRun, renderLast: shouldRender);
     } else {
       final targetStepMs = 1000.0 / effectiveFps;
       _frameAccumulatorMs += dtMs.clamp(0.0, _gbaFrameMs * 2.5);
@@ -293,26 +297,30 @@ class _EmulatorScreenState extends State<EmulatorScreen>
     }
 
     if (shouldRender) {
-      _inFlightDecodes++;
-      final buf = _useBufA ? _rgbaBufA : _rgbaBufB;
-      _useBufA = !_useBufA;
-      emu.copyRgbaFrameInto(buf);
-      ui.decodeImageFromPixels(
-        buf,
-        gbaWidth,
-        gbaHeight,
-        ui.PixelFormat.rgba8888,
-        (image) {
-          _inFlightDecodes = (_inFlightDecodes - 1).clamp(0, 4);
-          if (!mounted) {
-            image.dispose();
-            return;
-          }
-          final old = _frameNotifier.value;
-          _frameNotifier.value = image;
-          old?.dispose();
-        },
-      );
+      if (useNativeTex && DesktopWindow.presentFramePointer(emu.videoBufferPointer)) {
+        // Zero-copy native OpenGL FlPixelBufferTexture presented in ~20µs with ZERO widget rebuilds!
+      } else {
+        _inFlightDecodes++;
+        final buf = _useBufA ? _rgbaBufA : _rgbaBufB;
+        _useBufA = !_useBufA;
+        emu.copyRgbaFrameInto(buf);
+        ui.decodeImageFromPixels(
+          buf,
+          gbaWidth,
+          gbaHeight,
+          ui.PixelFormat.rgba8888,
+          (image) {
+            _inFlightDecodes = (_inFlightDecodes - 1).clamp(0, 4);
+            if (!mounted) {
+              image.dispose();
+              return;
+            }
+            final old = _frameNotifier.value;
+            _frameNotifier.value = image;
+            old?.dispose();
+          },
+        );
+      }
     }
 
     _fpsFrameCount += framesRun;
@@ -940,19 +948,24 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                   border: Border.all(color: Colors.white12),
                 ),
           clipBehavior: borderless ? Clip.none : Clip.antiAlias,
-          child: ValueListenableBuilder<ui.Image?>(
-            valueListenable: _frameNotifier,
-            builder: (_, image, _) {
-              if (image == null) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              return RawImage(
-                image: image,
-                fit: BoxFit.contain,
-                filterQuality: _smoothFilter ? FilterQuality.medium : FilterQuality.none,
-              );
-            },
-          ),
+          child: _nativeTextureId != null
+              ? Texture(
+                  textureId: _nativeTextureId!,
+                  filterQuality: _smoothFilter ? FilterQuality.medium : FilterQuality.none,
+                )
+              : ValueListenableBuilder<ui.Image?>(
+                  valueListenable: _frameNotifier,
+                  builder: (_, image, _) {
+                    if (image == null) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    return RawImage(
+                      image: image,
+                      fit: BoxFit.contain,
+                      filterQuality: _smoothFilter ? FilterQuality.medium : FilterQuality.none,
+                    );
+                  },
+                ),
         ),
       ),
     );

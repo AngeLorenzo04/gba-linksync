@@ -1,7 +1,7 @@
 name: gba_linksync
 description: "GBA LinkSync — Cross-platform GBA emulator (Linux, Windows, Android) with cloud branched save sync, QR auth, and LAN phone controller."
 publish_to: 'none'
-version: 0.3.3+6
+version: 0.3.4+7
 
 environment:
   sdk: ^3.12.0
