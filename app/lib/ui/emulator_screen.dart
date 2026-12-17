@@ -58,12 +58,13 @@ class _EmulatorScreenState extends State<EmulatorScreen>
   double _frameAccumulatorMs = 0;
   int _frameSkipCounter = 0;
 
-  // Emulation tuning parameters
+  // Emulation tuning parameters (0.0 = MAX / Turbo uncapped)
   double _speedMultiplier = 1.0;
   int _frameSkip = 0;
   bool _smoothFilter = false;
   bool _showFps = true;
   double _controlsOpacity = 0.72;
+  bool _turboTabHeld = false;
 
   // Non-blocking background cloud update banner (when offline-first boot finds a newer cloud save)
   BranchInfo? _newerCloudBranch;
@@ -104,6 +105,9 @@ class _EmulatorScreenState extends State<EmulatorScreen>
     super.initState();
     _rom = widget.rom;
     WidgetsBinding.instance.addObserver(this);
+    if (!Platform.isAndroid) {
+      HardwareKeyboard.instance.addHandler(_onHardwareKey);
+    }
     if (Platform.isAndroid) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     }
@@ -214,28 +218,46 @@ class _EmulatorScreenState extends State<EmulatorScreen>
         : (elapsed - _lastTick).inMicroseconds / 1000.0;
     _lastTick = elapsed;
 
-    final effectiveSpeed = _fastForwardHeld ? 3.0 : _speedMultiplier;
-    final targetStepMs = _gbaFrameMs / effectiveSpeed;
-    _frameAccumulatorMs += dtMs.clamp(0.0, _gbaFrameMs * 2.0);
-
-    int framesToRun = 0;
-    final maxBurst = effectiveSpeed > 1.5 ? 4 : 2;
-    while (_frameAccumulatorMs >= targetStepMs && framesToRun < maxBurst) {
-      _frameAccumulatorMs -= targetStepMs;
-      framesToRun++;
-    }
-    if (framesToRun == 0) return;
-
-    for (var i = 0; i < framesToRun - 1; i++) {
-      emu.stepFrameFast();
-    }
+    final isUncapped = _turboTabHeld || _speedMultiplier == 0.0;
+    final effectiveSpeed = _fastForwardHeld
+        ? (_speedMultiplier > 4.0 ? _speedMultiplier : 4.0)
+        : _speedMultiplier;
 
     _frameSkipCounter++;
-    final shouldRender = _frameSkip == 0 || (_frameSkipCounter % (_frameSkip + 1) == 0);
-    if (!shouldRender || _decodingFrame) {
-      emu.stepFrameFast();
+    final shouldRender =
+        !_decodingFrame && (_frameSkip == 0 || (_frameSkipCounter % (_frameSkip + 1) == 0));
+
+    int framesRun = 0;
+
+    if (isUncapped) {
+      // Adaptive Turbo budget: run as many PPU-skipped GBA frames as fit inside ~11ms per VSync
+      final sw = Stopwatch()..start();
+      const maxTurboFrames = 28;
+      while (framesRun < maxTurboFrames - 1 && sw.elapsedMicroseconds < 10500) {
+        emu.stepFrames(2, renderLast: false);
+        framesRun += 2;
+      }
+      emu.stepFrames(1, renderLast: shouldRender);
+      framesRun += 1;
+      _frameAccumulatorMs = 0;
+    } else if (effectiveSpeed == 1.0 && dtMs >= 13.0 && dtMs <= 21.0) {
+      // Lock cleanly 1:1 to 60Hz desktop VSync to eliminate 16.67ms vs 16.74ms micro-stutters
+      _frameAccumulatorMs = 0;
+      emu.stepFrames(1, renderLast: shouldRender);
+      framesRun = 1;
     } else {
-      emu.stepFrame();
+      final targetStepMs = _gbaFrameMs / effectiveSpeed;
+      _frameAccumulatorMs += dtMs.clamp(0.0, _gbaFrameMs * 2.0);
+      final maxBurst = (effectiveSpeed * 2.0).ceil().clamp(2, 20);
+      while (_frameAccumulatorMs >= targetStepMs && framesRun < maxBurst) {
+        _frameAccumulatorMs -= targetStepMs;
+        framesRun++;
+      }
+      if (framesRun == 0) return;
+      emu.stepFrames(framesRun, renderLast: shouldRender);
+    }
+
+    if (shouldRender) {
       _decodingFrame = true;
       emu.copyRgbaFrameInto(_rgbaScratch);
       ui.decodeImageFromPixels(
@@ -256,10 +278,10 @@ class _EmulatorScreenState extends State<EmulatorScreen>
       );
     }
 
-    _fpsFrameCount += framesToRun;
+    _fpsFrameCount += framesRun;
     final now = DateTime.now();
     final windowMs = now.difference(_fpsWindowStart).inMilliseconds;
-    if (windowMs >= 500) {
+    if (windowMs >= 400) {
       _fpsNotifier.value = (_fpsFrameCount * 1000.0) / windowMs;
       _fpsFrameCount = 0;
       _fpsWindowStart = now;
@@ -632,12 +654,20 @@ class _EmulatorScreenState extends State<EmulatorScreen>
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
-                children: [1.0, 1.5, 2.0, 3.0].map((spd) {
+                runSpacing: 8,
+                children: [
+                  (1.0, '1x (60 FPS)'),
+                  (1.5, '1.5x'),
+                  (2.0, '2x (120 FPS)'),
+                  (4.0, '4x (240 FPS)'),
+                  (8.0, '8x (480 FPS)'),
+                  (0.0, 'MAX (Turbo)'),
+                ].map((pair) {
                   return ChoiceChip(
-                    label: Text('${spd}x'),
-                    selected: _speedMultiplier == spd,
+                    label: Text(pair.$2),
+                    selected: _speedMultiplier == pair.$1,
                     onSelected: (_) {
-                      setState(() => _speedMultiplier = spd);
+                      setState(() => _speedMultiplier = pair.$1);
                       setSheetState(() {});
                     },
                   );
@@ -732,7 +762,56 @@ class _EmulatorScreenState extends State<EmulatorScreen>
     );
   }
 
+  String get _speedLabel {
+    if (_turboTabHeld || _speedMultiplier == 0.0) return 'MAX';
+    if (_fastForwardHeld) return '4x';
+    return _speedMultiplier == _speedMultiplier.roundToDouble()
+        ? '${_speedMultiplier.toInt()}x'
+        : '${_speedMultiplier}x';
+  }
+
+  void _cycleSpeedPreset() {
+    const presets = [1.0, 2.0, 4.0, 0.0];
+    final idx = presets.indexOf(_speedMultiplier);
+    setState(() => _speedMultiplier = presets[(idx + 1) % presets.length]);
+  }
+
+  bool _onHardwareKey(KeyEvent event) {
+    if (!mounted || _paused) return false;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return false;
+
+    if (event.logicalKey == LogicalKeyboardKey.tab) {
+      final down = event is KeyDownEvent || event is KeyRepeatEvent;
+      if (_turboTabHeld != down) {
+        setState(() => _turboTabHeld = down);
+      }
+      return true;
+    }
+
+    final bit = _mapLogicalKey(event.logicalKey);
+    if (bit == null) return false;
+
+    final down = event is KeyDownEvent || event is KeyRepeatEvent;
+    if (bit == GbaKeys.fastForward) {
+      if (_fastForwardHeld != down) {
+        setState(() => _fastForwardHeld = down);
+      }
+      return true;
+    }
+
+    if (down) {
+      _localButtonsMask |= bit;
+    } else {
+      _localButtonsMask &= ~bit;
+    }
+    _applyCombinedKeys();
+    return true;
+  }
+
   KeyEventResult _handleKeyboard(FocusNode _, KeyEvent event) {
+    // Desktop keys are handled globally via HardwareKeyboard so AppBar clicks never steal focus
+    if (!Platform.isAndroid) return KeyEventResult.ignored;
     final bit = _mapLogicalKey(event.logicalKey);
     if (bit == null) return KeyEventResult.ignored;
 
@@ -775,6 +854,9 @@ class _EmulatorScreenState extends State<EmulatorScreen>
 
   @override
   void dispose() {
+    if (!Platform.isAndroid) {
+      HardwareKeyboard.instance.removeHandler(_onHardwareKey);
+    }
     WidgetsBinding.instance.removeObserver(this);
     if (Platform.isAndroid) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -1298,6 +1380,32 @@ class _EmulatorScreenState extends State<EmulatorScreen>
           ],
         ),
         actions: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: ActionChip(
+              tooltip: 'Cambia velocità (1x → 2x → 4x → MAX Turbo)',
+              avatar: Icon(
+                _speedMultiplier == 0.0 || _turboTabHeld || _fastForwardHeld
+                    ? Icons.bolt
+                    : Icons.speed,
+                size: 16,
+                color: _speedMultiplier != 1.0 || _turboTabHeld || _fastForwardHeld
+                    ? Colors.amberAccent
+                    : Colors.tealAccent,
+              ),
+              label: Text(
+                _speedLabel,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: _speedMultiplier != 1.0 || _turboTabHeld || _fastForwardHeld
+                      ? Colors.amberAccent
+                      : Colors.white,
+                ),
+              ),
+              onPressed: _cycleSpeedPreset,
+            ),
+          ),
           if (_showFps)
             ValueListenableBuilder<double>(
               valueListenable: _fpsNotifier,
@@ -1309,7 +1417,9 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
-                      color: fps >= 55 ? Colors.tealAccent : Colors.amberAccent,
+                      color: fps >= 80
+                          ? Colors.cyanAccent
+                          : (fps >= 55 ? Colors.tealAccent : Colors.amberAccent),
                     ),
                   ),
                 ),
@@ -1364,7 +1474,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
               const Padding(
                 padding: EdgeInsets.only(bottom: 8),
                 child: Text(
-                  'Frecce = D-Pad • Z = A • X = B • A/S = L/R • Enter = Start • Backspace = Select • Spazio = 3x',
+                  'Frecce = D-Pad • Z = A • X = B • A/S = L/R • Enter = Start • Backspace = Select • Spazio = 4x • Tab = MAX Turbo',
                   style: TextStyle(fontSize: 11, color: Colors.white54),
                 ),
               ),

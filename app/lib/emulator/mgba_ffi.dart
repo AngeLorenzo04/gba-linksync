@@ -43,6 +43,17 @@ typedef _SetKeysDart = void Function(ffi.Pointer<_MgbaBridgeOpaque> ctx, int mas
 typedef _StepFrameNative = ffi.Void Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
 typedef _StepFrameDart = void Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
 
+typedef _StepFramesNative = ffi.Void Function(
+  ffi.Pointer<_MgbaBridgeOpaque> ctx,
+  ffi.Int32 count,
+  ffi.Int32 renderLast,
+);
+typedef _StepFramesDart = void Function(
+  ffi.Pointer<_MgbaBridgeOpaque> ctx,
+  int count,
+  int renderLast,
+);
+
 typedef _SramHashNative = ffi.Uint64 Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
 typedef _SramHashDart = int Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
 
@@ -83,6 +94,7 @@ class MgbaBridgeBindings {
   late final _SetKeysDart _setKeys;
   late final _StepFrameDart _stepFrame;
   late final _StepFrameDart _stepFrameFast;
+  late final _StepFramesDart _stepFrames;
   late final _SramHashDart _sramHash;
   late final _VideoBufDart _videoBuffer;
   late final _CloneSramDart _cloneSram;
@@ -95,11 +107,12 @@ class MgbaBridgeBindings {
     _destroy = _lib.lookupFunction<_DestroyNative, _DestroyDart>('mgba_bridge_destroy');
     _loadRomBytes = _lib.lookupFunction<_LoadRomNative, _LoadRomDart>('mgba_bridge_load_rom_bytes');
     _reset = _lib.lookupFunction<_ResetNative, _ResetDart>('mgba_bridge_reset');
-    _setKeys = _lib.lookupFunction<_SetKeysNative, _SetKeysDart>('mgba_bridge_set_keys');
-    _stepFrame = _lib.lookupFunction<_StepFrameNative, _StepFrameDart>('mgba_bridge_step_frame');
-    _stepFrameFast = _lib.lookupFunction<_StepFrameNative, _StepFrameDart>('mgba_bridge_step_frame_fast');
-    _sramHash = _lib.lookupFunction<_SramHashNative, _SramHashDart>('mgba_bridge_sram_hash');
-    _videoBuffer = _lib.lookupFunction<_VideoBufNative, _VideoBufDart>('mgba_bridge_video_buffer');
+    _setKeys = _lib.lookupFunction<_SetKeysNative, _SetKeysDart>('mgba_bridge_set_keys', isLeaf: true);
+    _stepFrame = _lib.lookupFunction<_StepFrameNative, _StepFrameDart>('mgba_bridge_step_frame', isLeaf: true);
+    _stepFrameFast = _lib.lookupFunction<_StepFrameNative, _StepFrameDart>('mgba_bridge_step_frame_fast', isLeaf: true);
+    _stepFrames = _lib.lookupFunction<_StepFramesNative, _StepFramesDart>('mgba_bridge_step_frames', isLeaf: true);
+    _sramHash = _lib.lookupFunction<_SramHashNative, _SramHashDart>('mgba_bridge_sram_hash', isLeaf: true);
+    _videoBuffer = _lib.lookupFunction<_VideoBufNative, _VideoBufDart>('mgba_bridge_video_buffer', isLeaf: true);
     _cloneSram = _lib.lookupFunction<_CloneSramNative, _CloneSramDart>('mgba_bridge_clone_sram');
     _restoreSram = _lib.lookupFunction<_RestoreSramNative, _RestoreSramDart>('mgba_bridge_restore_sram');
     _nativeFree = _lib.lookupFunction<_FreeNative, _FreeDart>('mgba_bridge_free');
@@ -189,6 +202,13 @@ class MgbaEmulator {
     final ctx = _ensureOpen();
     if (!_romLoaded) return;
     _bindings._stepFrameFast(ctx);
+  }
+
+  /// Steps [count] frames in a single native C batch, skipping intermediate PPU software rendering.
+  void stepFrames(int count, {bool renderLast = true}) {
+    final ctx = _ensureOpen();
+    if (!_romLoaded || count <= 0) return;
+    _bindings._stepFrames(ctx, count, renderLast ? 1 : 0);
   }
 
   /// Fast native C FNV-1a hash of non-blank SRAM/Flash/EEPROM (0 if uninitialized/blank).
