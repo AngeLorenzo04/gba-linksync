@@ -13,6 +13,18 @@
   <a href="https://github.com/AngeLorenzo04/gba-linksync/releases/latest"><strong>Scarica l'ultima Release (Windows / Linux / Android)</strong></a>
 </p>
 
+## Anteprima
+
+| Libreria & Sync ROM su Google Drive | Gameplay Desktop (mGBA nativo + Turbo) |
+| :---: | :---: |
+| ![Libreria e Google Drive Sync](assets/screenshots/library.png) | ![Gameplay Desktop su Apotris](assets/screenshots/gameplay_desktop.png) |
+
+| Risoluzione Conflitti Visiva (Git-style) | Upload ROM Compresso su Drive |
+| :---: | :---: |
+| ![Risoluzione Conflitti con Screenshot](assets/screenshots/conflict_resolution.png) | ![Upload live su Google Drive](assets/screenshots/drive_upload.png) |
+
+*(Tutti gli screenshot mostrano esclusivamente giochi GBA homebrew open-source come [Apotris](https://akouzoukos.com/apotris/).)*
+
 ---
 
 ## Cos'è e Come Funziona
