@@ -20,7 +20,7 @@
 **GBA LinkSync** unisce un unico client nativo **Flutter** (Windows, Linux e Android) al core di emulazione **`mGBA 0.10.5`** (compilato in C nativo via `dart:ffi` a `-O3`/`/O2`) e un **Cloud Sync globale su Supabase** (PostgreSQL + Row Level Security + Storage privato + Edge Function per QR Login), mantenendo comunque opzionale il backend **Go + PostgreSQL** self-hosted via Docker.
 
 - **Sync da qualsiasi rete (zero configurazione):** registrati o accedi una volta e sincronizza salvataggi, branch, screenshot e *Continua qui* ovunque ti trovi — in **4G/5G**, sulla Wi-Fi di casa, da PC Windows/Linux o da telefono Android, senza dover condividere la stessa rete locale né tenere acceso un server sul PC.
-- **ROM sempre locali (zero copyright sul server):** le tue ROM `.gba` non vengono mai caricate online. Ogni gioco è identificato localmente tramite hash **`SHA-256`** + header GBA (`titolo` e `game_code`), così telefono e PC riconoscono automaticamente lo stesso gioco.
+- **ROM sempre tue (BYOS — Google Drive privato opzionale):** nessuna ROM viene mai ospitata sui server di GBA LinkSync. Puoi importare `.gba` localmente **oppure** collegare il **tuo Google Drive personale** (cartella privata `appDataFolder`, 15 GB gratis): le ROM caricate dal PC compaiono direttamente dentro l'app sul telefono (e viceversa!) pronte da scaricare compresse con 1 tap, con verifica `SHA-256` automatica.
 - **Salvataggi `.sav` (SRAM/Flash/EEPROM) come *Source of Truth*:** file leggeri (32–128 KB) portabili al 100% tra ARM (Android) e x86_64 (Windows/Linux), salvati prima in locale con **scrittura atomica** e **10 backup locali automatici**, poi sincronizzati in cloud con screenshot `240×160` e isolamento dati per utente (RLS).
 - **Nessun driver per il Joystick:** controllando sia l'app PC sia l'app Android, il telefono invia i tasti direttamente all'emulatore PC tramite pacchetti **UDP da 12 byte su rete locale** (3–8 ms su Wi-Fi 5GHz, con watchdog anti-tasti bloccati da `200ms`).
 
@@ -54,9 +54,10 @@ Scarica i pacchetti pronti dalla pagina **[Releases](https://github.com/AngeLore
 - Premi **"Importa ROM .gba"** nella Libreria per aggiungere un gioco (puoi giocare da subito anche **senza account e senza internet**, ad esempio in modalità aereo).
 - **Auto-save in-game:** ogni volta che salvi dal menu interno del gioco, un watcher nativo in C (`FNV-1a`) rileva la modifica entro 2 secondi, salva su disco locale (mantenendo una cronologia locale degli ultimi 10 salvataggi) e sincronizza in cloud in background senza bloccare gli FPS.
 - **Coda offline automatica:** se salvi mentre sei offline o fuori dalla Wi-Fi di casa, il salvataggio viene accodato localmente; appena torni connesso al server compare il banner **"Sincronizza ora"** (o sincronizza in automatico).
-- **Impostazioni Emulazione (icona `tune` in alto a destra nel gioco):**
-  - **Velocità:** `1.0x`, `1.5x`, `2.0x`, `3.0x`
-  - **Frame Skip:** `0 (60 FPS)`, `1 (Leggero)`, `2 (Turbo)`
+- **Impostazioni Emulazione (icona `tune` o pill FPS in alto nel gioco):**
+  - **Limite FPS / Velocità (salvato in automatico):** `60 FPS (1x GBA)`, `90 FPS (1.5x)`, `120 FPS (2x, default PC)`, `144 FPS`, `240 FPS (4x)` e `MAX (Turbo fino a 650+ FPS)`
+  - **Fullscreen nativo Desktop (Windows & Linux):** premi **`F11`** (o il pulsante Fullscreen nella barra) ed **`Esc`** per uscire
+  - **Frame Skip:** `0 (Fluidità max)`, `1 (Leggero)`, `2 (Turbo)`
   - **Filtro Video:** `Pixel-Perfect` (nitido) oppure `Smooth` (bilineare)
   - **Contatore FPS live** e *(su Android)* **slider Opacità controlli** (`25%–100%`) per la modalità orizzontale a schermo pieno.
 
@@ -68,7 +69,9 @@ Scarica i pacchetti pronti dalla pagina **[Releases](https://github.com/AngeLore
 | **A / B** | `Z` / `X` |
 | **L / R** | `A` / `S` |
 | **Start / Select** | `Enter` / `Backspace` (o `Shift Destro`) |
-| **Fast-Forward (3x)** | `Spazio` (tieni premuto) |
+| **Fast-Forward (240 FPS)** | `Spazio` (tieni premuto) |
+| **MAX Turbo (Uncapped)** | `Tab` (tieni premuto) |
+| **Schermo intero** | `F11` (`Esc` per uscire) |
 
 **Controlli Mobile (Android):**
 - **Verticale:** schermo GBA a tutta larghezza in alto + plancia GBA ergonomica sotto (`L`/`R`, D-Pad vettoriale a croce con supporto slide continuo, `A`/`B` inclinati, `SELECT`/`START`).
@@ -94,6 +97,14 @@ curl http://localhost:8080/healthz
 ```
 
 Poi nella schermata **Accedi** premi **"Server"** e inserisci l'URL del tuo server LAN (es. `http://192.168.0.231:8080`), oppure inquadra il **QR Server LAN** dal menu Account sul PC.
+
+---
+
+### 2.5 Sync Bidirezionale ROM con il tuo Google Drive (PC ↔ Telefono)
+Non vuoi trasferire manualmente le `.gba` tra PC e smartphone?
+1. Nella schermata **Libreria**, clicca **"Collega Drive"** e accedi con il tuo account Google.
+2. Quando importi una ROM su **PC** (o sul **Telefono**), GBA LinkSync la comprime automaticamente in `.gba.gz` e la salva nello spazio privato invisibile (`appDataFolder`) del **tuo Google Drive**.
+3. Sull'altro dispositivo, la ROM compare automaticamente nella sezione **"Disponibili sul tuo Google Drive"**: premi **`Scarica`** → l'app scarica, decomprime, verifica l'integrità `SHA-256`, la aggiunge ai tuoi giochi e aggancia i tuoi salvataggi cloud!
 
 ---
 
