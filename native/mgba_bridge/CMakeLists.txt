@@ -47,11 +47,11 @@ endif()
 
 # Always optimize emulation core even when Flutter runs in Debug mode
 if(NOT MSVC)
-    target_compile_options(mgba PRIVATE -O3)
-    target_compile_options(mgba_bridge PRIVATE -O3)
+    target_compile_options(mgba PRIVATE -O3 -DNDEBUG -fomit-frame-pointer)
+    target_compile_options(mgba_bridge PRIVATE -O3 -DNDEBUG -fomit-frame-pointer)
 else()
-    target_compile_options(mgba PRIVATE /O2)
-    target_compile_options(mgba_bridge PRIVATE /O2)
+    target_compile_options(mgba PRIVATE /O2 /DNDEBUG)
+    target_compile_options(mgba_bridge PRIVATE /O2 /DNDEBUG)
 endif()
 
 option(BUILD_SMOKE_TEST "Build standalone C smoke test" ON)

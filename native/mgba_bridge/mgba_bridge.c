@@ -9,6 +9,8 @@
 #include <mgba/core/version.h>
 #include <mgba/gba/core.h>
 #include <mgba/gba/interface.h>
+#include <mgba/internal/gba/gba.h>
+#include <mgba/internal/gba/savedata.h>
 #include <mgba-util/vfs.h>
 
 struct MgbaBridge {
@@ -144,21 +146,7 @@ static inline void drain_unused_audio(MgbaBridge* ctx) {
     }
 }
 
-void mgba_bridge_step_frame_fast(MgbaBridge* ctx) {
-    if (!ctx || !ctx->core || !ctx->rom_loaded) {
-        return;
-    }
-    ctx->core->runFrame(ctx->core);
-    drain_unused_audio(ctx);
-}
-
-void mgba_bridge_step_frame(MgbaBridge* ctx) {
-    if (!ctx || !ctx->core || !ctx->rom_loaded) {
-        return;
-    }
-    ctx->core->runFrame(ctx->core);
-    drain_unused_audio(ctx);
-
+static inline void copy_video_to_rgba(MgbaBridge* ctx) {
     /* Fast 64-bit (2 pixels/iter) copy enforcing opaque alpha (0xFF) for RGBA8888. */
     const uint64_t* src = (const uint64_t*)ctx->video_buf;
     uint64_t* dst = (uint64_t*)ctx->rgba_buf;
@@ -168,16 +156,48 @@ void mgba_bridge_step_frame(MgbaBridge* ctx) {
     }
 }
 
+void mgba_bridge_step_frames(MgbaBridge* ctx, int count, int render_last) {
+    if (!ctx || !ctx->core || !ctx->rom_loaded || count <= 0) {
+        return;
+    }
+    struct GBA* gba = (struct GBA*)ctx->core->board;
+    gba->video.frameskip = 0;
+    for (int i = 0; i < count; ++i) {
+        int want_render = (i == count - 1) && render_last;
+        /* Skip expensive 160-scanline software PPU rendering on non-displayed frames */
+        gba->video.frameskipCounter = want_render ? 0 : 1;
+        ctx->core->runFrame(ctx->core);
+        drain_unused_audio(ctx);
+    }
+    gba->video.frameskipCounter = 0;
+    if (render_last) {
+        copy_video_to_rgba(ctx);
+    }
+}
+
+void mgba_bridge_step_frame_fast(MgbaBridge* ctx) {
+    mgba_bridge_step_frames(ctx, 1, 0);
+}
+
+void mgba_bridge_step_frame(MgbaBridge* ctx) {
+    mgba_bridge_step_frames(ctx, 1, 1);
+}
+
 uint64_t mgba_bridge_sram_hash(MgbaBridge* ctx) {
     if (!ctx || !ctx->core || !ctx->rom_loaded) {
         return 0;
     }
-    void* raw = NULL;
-    size_t sz = ctx->core->savedataClone(ctx->core, &raw);
-    if (sz == 0 || !raw) {
-        return 0;
+    struct GBA* gba = (struct GBA*)ctx->core->board;
+    const uint8_t* bytes = gba->memory.savedata.data;
+    size_t sz = GBASavedataSize(&gba->memory.savedata);
+    void* owned_clone = NULL;
+    if (!bytes || sz == 0) {
+        sz = ctx->core->savedataClone(ctx->core, &owned_clone);
+        if (sz == 0 || !owned_clone) {
+            return 0;
+        }
+        bytes = (const uint8_t*)owned_clone;
     }
-    const uint8_t* bytes = (const uint8_t*)raw;
     int non_blank = 0;
     uint64_t hash = 14695981039346656037ULL;
     for (size_t i = 0; i < sz; ++i) {
@@ -188,7 +208,9 @@ uint64_t mgba_bridge_sram_hash(MgbaBridge* ctx) {
         hash ^= (uint64_t)b;
         hash *= 1099511628211ULL;
     }
-    free(raw);
+    if (owned_clone) {
+        free(owned_clone);
+    }
     return non_blank ? (hash == 0 ? 1 : hash) : 0;
 }
 

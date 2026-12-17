@@ -39,6 +39,10 @@ MGBA_BRIDGE_API void mgba_bridge_step_frame(MgbaBridge* ctx);
 /* Run one GBA frame without copying RGBA pixels (used for fast-forward / frameskip). */
 MGBA_BRIDGE_API void mgba_bridge_step_frame_fast(MgbaBridge* ctx);
 
+/* Run `count` GBA frames in a single native C batch, skipping PPU software rendering on
+   intermediate frames for ultra-fast Turbo / Fast-Forward (500-1000+ FPS on desktop). */
+MGBA_BRIDGE_API void mgba_bridge_step_frames(MgbaBridge* ctx, int count, int render_last);
+
 /* Fast 64-bit FNV-1a hash of current SRAM/Flash/EEPROM (0 if empty/uninitialized). */
 MGBA_BRIDGE_API uint64_t mgba_bridge_sram_hash(MgbaBridge* ctx);
 
