@@ -30,7 +30,14 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../mgba ${CMAKE_CURRENT_BINARY_DIR}
 
 add_library(mgba_bridge SHARED
     mgba_bridge.c
+    miniaudio_impl.c
 )
+
+if(NOT MSVC)
+    set_source_files_properties(miniaudio_impl.c PROPERTIES COMPILE_FLAGS "-w")
+else()
+    set_source_files_properties(miniaudio_impl.c PROPERTIES COMPILE_FLAGS "/w")
+endif()
 
 target_include_directories(mgba_bridge
     PUBLIC
@@ -42,9 +49,9 @@ target_include_directories(mgba_bridge
 
 target_link_libraries(mgba_bridge PRIVATE mgba)
 if(UNIX)
-    target_link_libraries(mgba_bridge PRIVATE m)
+    target_link_libraries(mgba_bridge PRIVATE m ${CMAKE_DL_LIBS})
     if(ANDROID)
-        target_link_libraries(mgba_bridge PRIVATE android)
+        target_link_libraries(mgba_bridge PRIVATE android log)
     else()
         find_package(Threads REQUIRED)
         target_link_libraries(mgba_bridge PRIVATE Threads::Threads)

@@ -76,6 +76,17 @@ MGBA_BRIDGE_API uint32_t mgba_bridge_get_measured_fps_x10(const MgbaBridge* ctx)
    Returns 1 on success, 0 if no surface is bound or on non-Android platforms. */
 MGBA_BRIDGE_API int mgba_bridge_present_android_surface(MgbaBridge* ctx);
 
+/* Enable (1) or disable (0) native low-latency stereo audio output via miniaudio
+   (PulseAudio/PipeWire/ALSA on Linux, WASAPI on Windows, AAudio/OpenSL ES on Android).
+   Returns 1 if audio playback is active, 0 if disabled or no audio device available. */
+MGBA_BRIDGE_API int mgba_bridge_set_audio_enabled(MgbaBridge* ctx, int enabled);
+
+/* Set master audio volume in [0.0f .. 1.0f] (lock-free, safe to call at any time). */
+MGBA_BRIDGE_API void mgba_bridge_set_audio_volume(MgbaBridge* ctx, float volume);
+
+/* Returns 1 if native audio output device is currently active and running, 0 otherwise. */
+MGBA_BRIDGE_API int mgba_bridge_is_audio_active(const MgbaBridge* ctx);
+
 /* Drain interleaved stereo int16 PCM samples produced since last call. Returns number of stereo frames written. */
 MGBA_BRIDGE_API int mgba_bridge_read_audio(MgbaBridge* ctx, int16_t* out_stereo_pcm, int max_frames);
 

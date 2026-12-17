@@ -29,9 +29,14 @@
 #endif
 
 #include "mgba_bridge.h"
+#include "miniaudio_config.h"
 
 #include <stdlib.h>
 #include <string.h>
+
+#define MGBA_AUDIO_RB_FRAMES 8192
+#define GBA_CYCLES_PER_FRAME 280896.0
+#define GBA_CLOCK_60HZ (GBA_CYCLES_PER_FRAME * 60.0)
 
 #include <mgba/core/blip_buf.h>
 #include <mgba/core/core.h>
@@ -51,6 +56,15 @@ struct MgbaBridge {
     int rom_loaded;
     uint64_t cached_sram_hash;
     int sram_hash_dirty;
+    ma_pcm_rb audio_rb;
+    ma_device audio_dev;
+    int audio_rb_inited;
+    int audio_dev_inited;
+    int audio_dev_started;
+    volatile int audio_volume_q8;
+    int16_t last_audio_l;
+    int16_t last_audio_r;
+    int drc_state;
 #if MGBA_BRIDGE_HAS_PTHREAD
     pthread_mutex_t core_mutex;
     pthread_t worker_thread;
@@ -157,6 +171,8 @@ MgbaBridge* mgba_bridge_create(uint32_t sample_rate) {
 
     ctx->sram_hash_dirty = 1;
     ctx->cached_sram_hash = 0;
+    ctx->audio_volume_q8 = 230; /* Default ~90% master volume */
+    ctx->drc_state = 0;
 
 #if MGBA_BRIDGE_HAS_PTHREAD
     pthread_mutex_init(&ctx->core_mutex, NULL);
@@ -229,6 +245,15 @@ void mgba_bridge_destroy(MgbaBridge* ctx) {
         return;
     }
     mgba_bridge_stop_loop(ctx);
+    if (ctx->audio_dev_inited) {
+        ctx->audio_dev_started = 0;
+        ma_device_uninit(&ctx->audio_dev);
+        ctx->audio_dev_inited = 0;
+    }
+    if (ctx->audio_rb_inited) {
+        ma_pcm_rb_uninit(&ctx->audio_rb);
+        ctx->audio_rb_inited = 0;
+    }
     if (ctx->core) {
         if (ctx->rom_loaded) {
             ctx->core->unloadROM(ctx->core);
@@ -268,6 +293,8 @@ int mgba_bridge_load_rom_bytes(MgbaBridge* ctx, const uint8_t* data, size_t size
     ctx->rom_loaded = 1;
     ctx->sram_hash_dirty = 1;
     ctx->cached_sram_hash = 0;
+    ctx->audio_volume_q8 = 230; /* Default ~90% master volume */
+    ctx->drc_state = 0;
     CORE_UNLOCK(ctx);
     return 1;
 }
@@ -316,6 +343,134 @@ static inline void drain_unused_audio(MgbaBridge* ctx) {
     }
 }
 
+static void mgba_audio_data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount) {
+    (void)pInput;
+    MgbaBridge* ctx = (MgbaBridge*)pDevice->pUserData;
+    int16_t* out = (int16_t*)pOutput;
+    if (!ctx || !ctx->audio_rb_inited) {
+        memset(out, 0, (size_t)frameCount * 2 * sizeof(int16_t));
+        return;
+    }
+
+    const int vol = ctx->audio_volume_q8;
+    int16_t last_l = ctx->last_audio_l;
+    int16_t last_r = ctx->last_audio_r;
+    ma_uint32 written = 0;
+
+    while (written < frameCount) {
+        ma_uint32 chunk = frameCount - written;
+        void* rb_ptr = NULL;
+        if (ma_pcm_rb_acquire_read(&ctx->audio_rb, &chunk, &rb_ptr) != MA_SUCCESS || chunk == 0) {
+            break;
+        }
+        const int16_t* src = (const int16_t*)rb_ptr;
+        int16_t* dst = out + written * 2;
+        if (vol <= 0) {
+            memset(dst, 0, (size_t)chunk * 2 * sizeof(int16_t));
+            last_l = 0;
+            last_r = 0;
+        } else {
+            for (ma_uint32 i = 0; i < chunk; ++i) {
+                last_l = (int16_t)(((int)src[i * 2] * vol) >> 8);
+                last_r = (int16_t)(((int)src[i * 2 + 1] * vol) >> 8);
+                dst[i * 2] = last_l;
+                dst[i * 2 + 1] = last_r;
+            }
+        }
+        ma_pcm_rb_commit_read(&ctx->audio_rb, chunk);
+        written += chunk;
+    }
+
+    /* Smooth exponential anti-pop decay to 0 on pause or temporary buffer underrun */
+    while (written < frameCount) {
+        last_l = (int16_t)(((int)last_l * 31) / 32);
+        last_r = (int16_t)(((int)last_r * 31) / 32);
+        out[written * 2] = last_l;
+        out[written * 2 + 1] = last_r;
+        written++;
+    }
+
+    ctx->last_audio_l = last_l;
+    ctx->last_audio_r = last_r;
+}
+
+static void pump_audio_to_ringbuffer_locked(MgbaBridge* ctx, int batch_frames) {
+    if (!ctx->audio_rb_inited) {
+        drain_unused_audio(ctx);
+        return;
+    }
+    struct blip_t* left = ctx->core->getAudioChannel(ctx->core, 0);
+    struct blip_t* right = ctx->core->getAudioChannel(ctx->core, 1);
+    if (!left || !right) {
+        return;
+    }
+
+    int avail_l = blip_samples_avail(left);
+    int avail_r = blip_samples_avail(right);
+    int avail = avail_l < avail_r ? avail_l : avail_r;
+    if (avail <= 0) {
+        return;
+    }
+
+    int16_t tmp[2048 * 2];
+    while (avail > 0) {
+        int to_read = avail > 2048 ? 2048 : avail;
+        blip_read_samples(left, tmp, to_read, 1);
+        blip_read_samples(right, tmp + 1, to_read, 1);
+        avail -= to_read;
+
+        ma_uint32 rb_queued = ma_pcm_rb_available_read(&ctx->audio_rb);
+
+        /* Subtle +/-0.3% Dynamic Rate Control at 1x (60Hz) keeps latency pinned at ~35ms
+           indefinitely without buffer underruns or overflows. */
+        if (batch_frames == 1) {
+            int desired_drc = ctx->drc_state;
+            if (rb_queued < 900) {
+                desired_drc = 1;
+            } else if (rb_queued > 2400) {
+                desired_drc = -1;
+            } else if (rb_queued >= 1200 && rb_queued <= 2000) {
+                desired_drc = 0;
+            }
+            if (desired_drc != ctx->drc_state) {
+                double mult = (desired_drc > 0) ? 1.003 : ((desired_drc < 0) ? 0.997 : 1.0);
+                blip_set_rates(left, GBA_CLOCK_60HZ, (double)ctx->sample_rate * mult);
+                blip_set_rates(right, GBA_CLOCK_60HZ, (double)ctx->sample_rate * mult);
+                ctx->drc_state = desired_drc;
+            }
+        }
+
+        /* Clean fast-forward / turbo decimation so ringbuffer never overflows */
+        int stride = 1;
+        if (batch_frames > 1) {
+            stride = batch_frames > 16 ? 16 : batch_frames;
+        } else if (rb_queued > 3600) {
+            stride = 2;
+        }
+
+        int out_frames = to_read;
+        if (stride > 1) {
+            out_frames = to_read / stride;
+            for (int k = 0; k < out_frames; ++k) {
+                tmp[k * 2] = tmp[k * stride * 2];
+                tmp[k * 2 + 1] = tmp[k * stride * 2 + 1];
+            }
+        }
+
+        int pushed = 0;
+        while (pushed < out_frames) {
+            ma_uint32 wchunk = (ma_uint32)(out_frames - pushed);
+            void* wptr = NULL;
+            if (ma_pcm_rb_acquire_write(&ctx->audio_rb, &wchunk, &wptr) != MA_SUCCESS || wchunk == 0) {
+                break;
+            }
+            memcpy(wptr, tmp + pushed * 2, (size_t)wchunk * 2 * sizeof(int16_t));
+            ma_pcm_rb_commit_write(&ctx->audio_rb, wchunk);
+            pushed += (int)wchunk;
+        }
+    }
+}
+
 static inline void copy_video_to_rgba(MgbaBridge* ctx) {
     /* Fast 64-bit (2 pixels/iter) copy enforcing opaque alpha (0xFF) for RGBA8888. */
     const uint64_t* src = (const uint64_t*)ctx->video_buf;
@@ -341,7 +496,11 @@ static void step_frames_locked(MgbaBridge* ctx, int count, int render_last) {
         if (gba->memory.savedata.dirty) {
             ctx->sram_hash_dirty = 1;
         }
-        drain_unused_audio(ctx);
+        if (ctx->audio_dev_started) {
+            pump_audio_to_ringbuffer_locked(ctx, count);
+        } else {
+            drain_unused_audio(ctx);
+        }
     }
     gba->video.frameskipCounter = 0;
     if (render_last) {
@@ -613,6 +772,101 @@ int mgba_bridge_present_android_surface(MgbaBridge* ctx) {
     return 0;
 }
 #endif
+
+/* --- Native Cross-Platform Low-Latency Stereo Audio (miniaudio) --- */
+int mgba_bridge_set_audio_enabled(MgbaBridge* ctx, int enabled) {
+    if (!ctx || !ctx->core) {
+        return 0;
+    }
+    if (!enabled) {
+        if (ctx->audio_dev_inited && ctx->audio_dev_started) {
+            CORE_LOCK(ctx);
+            ctx->audio_dev_started = 0;
+            CORE_UNLOCK(ctx);
+            ma_device_stop(&ctx->audio_dev);
+            if (ctx->audio_rb_inited) {
+                ma_pcm_rb_reset(&ctx->audio_rb);
+            }
+        }
+        return 0;
+    }
+
+    if (ctx->audio_dev_inited && ctx->audio_dev_started) {
+        return 1;
+    }
+
+    CORE_LOCK(ctx);
+    if (!ctx->audio_rb_inited) {
+        if (ma_pcm_rb_init(ma_format_s16, 2, MGBA_AUDIO_RB_FRAMES, NULL, NULL, &ctx->audio_rb) == MA_SUCCESS) {
+            ctx->audio_rb_inited = 1;
+        }
+    }
+    if (ctx->audio_rb_inited) {
+        ma_pcm_rb_reset(&ctx->audio_rb);
+    }
+    struct blip_t* left = ctx->core->getAudioChannel(ctx->core, 0);
+    struct blip_t* right = ctx->core->getAudioChannel(ctx->core, 1);
+    if (left) {
+        blip_clear(left);
+        blip_set_rates(left, GBA_CLOCK_60HZ, (double)ctx->sample_rate);
+    }
+    if (right) {
+        blip_clear(right);
+        blip_set_rates(right, GBA_CLOCK_60HZ, (double)ctx->sample_rate);
+    }
+    ctx->drc_state = 0;
+    CORE_UNLOCK(ctx);
+
+    if (!ctx->audio_rb_inited) {
+        return 0;
+    }
+
+    if (!ctx->audio_dev_inited) {
+        ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
+        cfg.playback.format = ma_format_s16;
+        cfg.playback.channels = 2;
+        cfg.sampleRate = ctx->sample_rate;
+        cfg.periodSizeInFrames = 512;
+        cfg.periods = 3;
+        cfg.performanceProfile = ma_performance_profile_low_latency;
+        cfg.dataCallback = mgba_audio_data_callback;
+        cfg.pUserData = ctx;
+
+        if (ma_device_init(NULL, &cfg, &ctx->audio_dev) != MA_SUCCESS) {
+            return 0;
+        }
+        ctx->audio_dev_inited = 1;
+    }
+
+    if (ma_device_start(&ctx->audio_dev) != MA_SUCCESS) {
+        return 0;
+    }
+
+    CORE_LOCK(ctx);
+    ctx->audio_dev_started = 1;
+    CORE_UNLOCK(ctx);
+    return 1;
+}
+
+void mgba_bridge_set_audio_volume(MgbaBridge* ctx, float volume) {
+    if (!ctx) {
+        return;
+    }
+    if (volume <= 0.0f) {
+        ctx->audio_volume_q8 = 0;
+    } else if (volume >= 1.0f) {
+        ctx->audio_volume_q8 = 256;
+    } else {
+        ctx->audio_volume_q8 = (int)(volume * 256.0f + 0.5f);
+    }
+}
+
+int mgba_bridge_is_audio_active(const MgbaBridge* ctx) {
+    if (!ctx) {
+        return 0;
+    }
+    return ctx->audio_dev_started ? 1 : 0;
+}
 
 /* --- Dedicated Native Desktop Emulation Thread (Linux pthread & Windows Win32) --- */
 #if MGBA_BRIDGE_HAS_PTHREAD || MGBA_BRIDGE_HAS_WINTHREAD
