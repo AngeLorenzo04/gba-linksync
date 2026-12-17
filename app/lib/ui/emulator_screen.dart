@@ -62,8 +62,8 @@ class _EmulatorScreenState extends State<EmulatorScreen>
   bool _halfRate120HzToggle = false;
 
   // Emulation tuning parameters: targetFps 0 = MAX (Turbo uncapped)
-  // Desktop defaults to 120 FPS (snappy high-FPS play); Android defaults to 60 FPS (battery friendly)
-  int _targetFps = Platform.isAndroid ? 60 : 120;
+  // Default to authentic 60 FPS (1x GBA speed & true music pitch); Space/Tab/Chip unlock 120-MAX!
+  int _targetFps = 60;
   int _frameSkip = 0;
   bool _smoothFilter = false;
   bool _showFps = true;

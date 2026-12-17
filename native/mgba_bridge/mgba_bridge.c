@@ -216,13 +216,15 @@ MgbaBridge* mgba_bridge_create(uint32_t sample_rate) {
     opts.skipBios = true;
     opts.sampleRate = ctx->sample_rate;
     opts.audioBuffers = 1024;
+    opts.volume = 0x100; /* 100% GBA master mixer volume (0x100 = GBA_AUDIO_VOLUME_MAX) */
+    opts.mute = false;
     opts.frameskip = 0;
     opts.videoSync = false;
     opts.audioSync = false;
     opts.rewindEnable = false;
     opts.interframeBlending = false;
     mCoreConfigLoadDefaults(&ctx->core->config, &opts);
-    ctx->core->loadConfig(ctx->core, &ctx->core->config);
+    mCoreLoadConfig(ctx->core);
 
     ctx->core->setVideoBuffer(ctx->core, ctx->video_buf, MGBA_BRIDGE_WIDTH);
     ctx->core->setAudioBufferSize(ctx->core, 2048);

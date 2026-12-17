@@ -6,7 +6,7 @@
 #include <flutter/flutter_view_controller.h>
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
-#include <flutter_plugin_registrar.h>
+#include <flutter_windows.h>
 #include <flutter_texture_registrar.h>
 
 #include <memory>

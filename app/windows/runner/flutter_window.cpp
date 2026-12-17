@@ -79,7 +79,7 @@ void FlutterWindow::InitVideoTexture() {
     return;
   }
   texture_registrar_ =
-      FlutterDesktopPluginRegistrarGetTextureRegistrar(registrar_ref);
+      FlutterDesktopRegistrarGetTextureRegistrar(registrar_ref);
   if (!texture_registrar_) {
     return;
   }
