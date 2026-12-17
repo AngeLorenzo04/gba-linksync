@@ -98,22 +98,15 @@ static inline int64_t monotonic_now_ns(void) {
     return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
 }
 
-/* Hybrid sleep: OS clock_nanosleep until 0.75 ms before deadline, then low-power
-   yield-spin for exact microsecond precision (eliminates Linux CFS wakeup jitter). */
+/* High-resolution monotonic sleep using kernel HRtimer (PR_SET_TIMERSLACK = 1ns).
+   Avoids sched_yield() spin-loops which surrender CFS timeslices to sibling OpenGL/UI
+   threads on power-throttled laptop CPUs! */
 static inline void sleep_until_monotonic_ns(int64_t target_ns) {
-    const int64_t kSpinMarginNs = 750000LL;
-    int64_t now = monotonic_now_ns();
-    if (target_ns - now > kSpinMarginNs) {
-        int64_t wake_early_ns = target_ns - kSpinMarginNs;
-        struct timespec ts;
-        ts.tv_sec = (time_t)(wake_early_ns / 1000000000LL);
-        ts.tv_nsec = (long)(wake_early_ns % 1000000000LL);
-        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {
-            /* Resume if interrupted */
-        }
-    }
-    while (monotonic_now_ns() < target_ns) {
-        sched_yield();
+    struct timespec ts;
+    ts.tv_sec = (time_t)(target_ns / 1000000000LL);
+    ts.tv_nsec = (long)(target_ns % 1000000000LL);
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {
+        /* Resume if interrupted */
     }
 }
 #elif MGBA_BRIDGE_HAS_WINTHREAD
@@ -923,25 +916,35 @@ static void run_emulation_loop_body(MgbaBridge* ctx) {
 
     const int64_t kDisplaySliceNs = 16666667LL; /* Exact 60.0 Hz presentation cadence */
     const int64_t kTurboBudgetNs = 12000000LL;  /* 12ms compute / 4.67ms headroom for GPU/UI */
+    const int64_t kMaxCatchupDtNs = 66666668LL; /* Cap wall-clock catch-up at 4 slices (~66.7ms) */
 
-    int64_t next_wakeup_ns = monotonic_now_ns() + kDisplaySliceNs;
-    int64_t fps_window_start_ns = monotonic_now_ns();
+    int64_t start_ns = monotonic_now_ns();
+    int64_t last_step_ns = start_ns - kDisplaySliceNs;
+    int64_t next_wakeup_ns = start_ns + kDisplaySliceNs;
+    int64_t fps_window_start_ns = start_ns;
     uint64_t fps_frames = 0;
-    double frac_accum = 0.0;
+    double frame_debt = 0.0;
 
     while (loop_is_active(ctx)) {
         if (loop_is_paused(ctx)) {
             loop_set_measured_fps_x10(ctx, 0);
             fps_frames = 0;
-            frac_accum = 0.0;
+            frame_debt = 0.0;
             sleep_until_monotonic_ns(monotonic_now_ns() + kDisplaySliceNs);
-            next_wakeup_ns = monotonic_now_ns() + kDisplaySliceNs;
-            fps_window_start_ns = monotonic_now_ns();
+            int64_t resume_ns = monotonic_now_ns();
+            last_step_ns = resume_ns - kDisplaySliceNs;
+            next_wakeup_ns = resume_ns + kDisplaySliceNs;
+            fps_window_start_ns = resume_ns;
             continue;
         }
 
         const int target = loop_get_target_fps(ctx);
         const int64_t slice_start_ns = monotonic_now_ns();
+        int64_t dt_ns = slice_start_ns - last_step_ns;
+        last_step_ns = slice_start_ns;
+        if (dt_ns < 0) dt_ns = 0;
+        if (dt_ns > kMaxCatchupDtNs) dt_ns = kMaxCatchupDtNs;
+
         int frames_run = 0;
 
         CORE_LOCK(ctx);
@@ -956,47 +959,45 @@ static void run_emulation_loop_body(MgbaBridge* ctx) {
                 }
                 step_frames_locked(ctx, 1, 1);
                 frames_run += 1;
-                frac_accum = 0.0;
+                frame_debt = 0.0;
             } else {
-                double due = ((double)target / 60.0) + frac_accum;
-                int n = (int)due;
-                if (n < 1) n = 1;
-                if (n > 24) n = 24;
-                frac_accum = due - (double)n;
-                if (frac_accum < 0.0) frac_accum = 0.0;
-                step_frames_locked(ctx, n, 1);
-                frames_run = n;
+                /* Wall-clock debt accumulator guarantees exact target FPS (60.0 / 120.0 / 240.0)
+                   and glitch-free audio even when power-saving CPUs wake up a few ms late! */
+                frame_debt += ((double)dt_ns / 1000000000.0) * (double)target;
+                int n = (int)frame_debt;
+                if (n > 0) {
+                    if (n > 24) n = 24;
+                    frame_debt -= (double)n;
+                    if (frame_debt < 0.0) frame_debt = 0.0;
+                    step_frames_locked(ctx, n, 1);
+                    frames_run = n;
+                }
+            }
+
+            if (frames_run > 0 && ctx->present_cb) {
+                ctx->present_cb(ctx->rgba_buf);
             }
         }
         CORE_UNLOCK(ctx);
 
-        /* Pace BEFORE presenting so variable GBA frame compute time (0.5-4 ms) NEVER
-           leaks into presentation jitter! */
-        int64_t now_ns = monotonic_now_ns();
-        if (now_ns > next_wakeup_ns + 100000000LL) {
-            next_wakeup_ns = now_ns;
-        } else if (now_ns < next_wakeup_ns) {
-            sleep_until_monotonic_ns(next_wakeup_ns);
-        }
-
-        if (frames_run > 0 && ctx->present_cb) {
-            CORE_LOCK(ctx);
-            if (ctx->rom_loaded) {
-                ctx->present_cb(ctx->rgba_buf);
-            }
-            CORE_UNLOCK(ctx);
-        }
-
-        next_wakeup_ns += kDisplaySliceNs;
-
         fps_frames += (uint64_t)frames_run;
-        now_ns = monotonic_now_ns();
+        int64_t now_ns = monotonic_now_ns();
         int64_t elapsed_ns = now_ns - fps_window_start_ns;
         if (elapsed_ns >= 400000000LL) {
-            uint32_t fps_x10 = (uint32_t)((fps_frames * 10000000000ULL) / (uint64_t)elapsed_ns);
+            uint32_t fps_x10 = (uint32_t)(
+                (fps_frames * 10000000000ULL + (uint64_t)(elapsed_ns / 2)) / (uint64_t)elapsed_ns);
             loop_set_measured_fps_x10(ctx, fps_x10);
             fps_frames = 0;
             fps_window_start_ns = now_ns;
+        }
+
+        if (now_ns > next_wakeup_ns + kMaxCatchupDtNs) {
+            next_wakeup_ns = now_ns + kDisplaySliceNs;
+        } else {
+            if (now_ns < next_wakeup_ns) {
+                sleep_until_monotonic_ns(next_wakeup_ns);
+            }
+            next_wakeup_ns += kDisplaySliceNs;
         }
     }
 

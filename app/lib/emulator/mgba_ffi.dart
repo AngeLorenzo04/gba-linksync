@@ -204,12 +204,15 @@ class MgbaBridgeBindings {
   static MgbaBridgeBindings open({String? overridePath}) {
     if (_cached != null && overridePath == null) return _cached!;
 
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
     final candidates = <String>[
       ?overridePath,
       if (Platform.isWindows) ...[
+        '$exeDir\\mgba_bridge.dll',
         'mgba_bridge.dll',
         '../native/mgba_bridge/build-windows/Release/mgba_bridge.dll',
       ] else ...[
+        if (Platform.isLinux) '$exeDir/lib/libmgba_bridge.so',
         'libmgba_bridge.so',
         '../native/mgba_bridge/build-linux/libmgba_bridge.so',
         'native/mgba_bridge/build-linux/libmgba_bridge.so',
