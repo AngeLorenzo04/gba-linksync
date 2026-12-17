@@ -35,9 +35,16 @@ struct GbaWinTripleBuffer {
 };
 
 GbaWinTripleBuffer g_win_video_buf;
-flutter::TextureRegistrar* g_win_texture_registrar = nullptr;
+FlutterDesktopTextureRegistrarRef g_win_texture_registrar = nullptr;
 int64_t g_win_texture_id = -1;
 std::atomic<bool> g_win_texture_alive{false};
+
+const FlutterDesktopPixelBuffer* CopyGbaPixelBuffer(size_t /*width*/,
+                                                    size_t /*height*/,
+                                                    void* /*user_data*/) {
+  const int idx = g_win_video_buf.ready_idx.load(std::memory_order_acquire);
+  return &g_win_video_buf.descriptors[idx];
+}
 
 }  // namespace
 
@@ -53,7 +60,8 @@ extern "C" __declspec(dllexport) void gba_linksync_present_frame(
   std::memcpy(g_win_video_buf.buffers[w], rgba, kGbaRgbaBytes);
   g_win_video_buf.ready_idx.store(w, std::memory_order_release);
   g_win_video_buf.write_idx = (w + 1) % 3;
-  g_win_texture_registrar->MarkTextureFrameAvailable(g_win_texture_id);
+  FlutterDesktopTextureRegistrarMarkExternalTextureFrameAvailable(
+      g_win_texture_registrar, g_win_texture_id);
 }
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -70,26 +78,19 @@ void FlutterWindow::InitVideoTexture() {
   if (!registrar_ref) {
     return;
   }
-  auto* registrar =
-      flutter::PluginRegistrarManager::GetInstance()
-          ->GetRegistrar<flutter::PluginRegistrarWindows>(registrar_ref);
-  if (!registrar) {
-    return;
-  }
-  texture_registrar_ = registrar->texture_registrar();
+  texture_registrar_ =
+      FlutterDesktopPluginRegistrarGetTextureRegistrar(registrar_ref);
   if (!texture_registrar_) {
     return;
   }
 
-  video_texture_ = std::make_unique<flutter::TextureVariant>(
-      flutter::PixelBufferTexture(
-          [](size_t, size_t) -> const FlutterDesktopPixelBuffer* {
-            const int idx =
-                g_win_video_buf.ready_idx.load(std::memory_order_acquire);
-            return &g_win_video_buf.descriptors[idx];
-          }));
+  FlutterDesktopTextureInfo info = {};
+  info.type = kFlutterDesktopPixelBufferTexture;
+  info.pixel_buffer_config.callback = CopyGbaPixelBuffer;
+  info.pixel_buffer_config.user_data = nullptr;
 
-  video_texture_id_ = texture_registrar_->RegisterTexture(video_texture_.get());
+  video_texture_id_ = FlutterDesktopTextureRegistrarRegisterExternalTexture(
+      texture_registrar_, &info);
   if (video_texture_id_ >= 0) {
     g_win_texture_registrar = texture_registrar_;
     g_win_texture_id = video_texture_id_;
@@ -102,10 +103,10 @@ void FlutterWindow::DisposeVideoTexture() {
   g_win_texture_registrar = nullptr;
   g_win_texture_id = -1;
   if (texture_registrar_ && video_texture_id_ >= 0) {
-    texture_registrar_->UnregisterTexture(video_texture_id_);
+    FlutterDesktopTextureRegistrarUnregisterExternalTexture(
+        texture_registrar_, video_texture_id_, nullptr, nullptr);
   }
   video_texture_id_ = -1;
-  video_texture_.reset();
   texture_registrar_ = nullptr;
 }
 

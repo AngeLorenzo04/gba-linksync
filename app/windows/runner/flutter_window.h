@@ -5,9 +5,9 @@
 #include <flutter/encodable_value.h>
 #include <flutter/flutter_view_controller.h>
 #include <flutter/method_channel.h>
-#include <flutter/plugin_registrar_windows.h>
 #include <flutter/standard_method_codec.h>
-#include <flutter/texture_registrar.h>
+#include <flutter_plugin_registrar.h>
+#include <flutter_texture_registrar.h>
 
 #include <memory>
 
@@ -34,8 +34,7 @@ class FlutterWindow : public Win32Window {
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> window_channel_;
-  flutter::TextureRegistrar* texture_registrar_ = nullptr;
-  std::unique_ptr<flutter::TextureVariant> video_texture_;
+  FlutterDesktopTextureRegistrarRef texture_registrar_ = nullptr;
   int64_t video_texture_id_ = -1;
   bool is_fullscreen_ = false;
   WINDOWPLACEMENT prev_placement_ = {sizeof(WINDOWPLACEMENT)};
