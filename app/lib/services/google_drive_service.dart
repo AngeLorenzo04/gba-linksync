@@ -20,6 +20,8 @@ class GoogleDriveRomService {
   static const String googleClientId =
       '172993863577-ba2bjc1tgn0v1kk0spgup0sv8md5194m.apps.googleusercontent.com';
   static const String driveScope = 'https://www.googleapis.com/auth/drive.appdata';
+  static const String loginAndDriveScope =
+      'openid email profile https://www.googleapis.com/auth/drive.appdata';
 
   final LocalStore localStore;
   final http.Client _http;
@@ -56,10 +58,40 @@ class GoogleDriveRomService {
       ? 'android'
       : (Platform.isWindows ? 'windows' : (Platform.isLinux ? 'linux' : 'other'));
 
-  /// Runs OAuth 2.0 PKCE loopback flow using the system browser (Linux, Windows, Android).
-  /// Exchanges the authorization code via the Supabase `gdrive-oauth` Edge Function so the
-  /// OAuth client secret never exists in the client binary or Git repository.
+  /// Runs OAuth 2.0 PKCE loopback flow using the system browser (Linux, Windows, Android)
+  /// to connect Google Drive ROM Sync only.
   Future<GoogleDriveSession> connectWithGoogle() async {
+    final result = await _runGoogleOAuthFlow(
+      scope: driveScope,
+      action: 'exchange',
+    );
+    return result.driveSession;
+  }
+
+  /// Signs into GBA LinkSync Cloud (Supabase) with Google AND automatically connects
+  /// Google Drive ROM Sync (`drive.appdata`) in a single OAuth flow.
+  Future<({AuthSession authSession, GoogleDriveSession driveSession})> signInWithGoogleAndDrive({
+    required String deviceName,
+    required String platform,
+  }) async {
+    final result = await _runGoogleOAuthFlow(
+      scope: loginAndDriveScope,
+      action: 'exchange_and_login',
+      deviceName: deviceName,
+      platform: platform,
+    );
+    if (result.authSession == null) {
+      throw Exception('Sessione Cloud non ricevuta da Google Login.');
+    }
+    return (authSession: result.authSession!, driveSession: result.driveSession);
+  }
+
+  Future<({AuthSession? authSession, GoogleDriveSession driveSession})> _runGoogleOAuthFlow({
+    required String scope,
+    required String action,
+    String? deviceName,
+    String? platform,
+  }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final port = server.port;
     final redirectUri = 'http://127.0.0.1:$port/callback';
@@ -72,7 +104,7 @@ class GoogleDriveRomService {
       'client_id': googleClientId,
       'redirect_uri': redirectUri,
       'response_type': 'code',
-      'scope': driveScope,
+      'scope': scope,
       'access_type': 'offline',
       'prompt': 'consent',
       'state': state,
@@ -123,7 +155,9 @@ class GoogleDriveRomService {
 
       req.response.write(_callbackHtml(
         ok: true,
-        title: 'Google Drive collegato!',
+        title: action == 'exchange_and_login'
+            ? 'Accesso completato + Drive collegato!'
+            : 'Google Drive collegato!',
         subtitle: 'Puoi chiudere questa finestra e tornare su GBA LinkSync.',
       ));
       await req.response.close();
@@ -151,30 +185,43 @@ class GoogleDriveRomService {
               'Content-Type': 'application/json',
             },
             body: jsonEncode({
-              'action': 'exchange',
+              'action': action,
               'code': code,
               'code_verifier': codeVerifier,
               'redirect_uri': redirectUri,
+              if (deviceName != null) 'device_name': deviceName,
+              if (platform != null) 'platform': platform,
             }),
           )
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 25));
 
       if (resp.statusCode != 200) {
         throw Exception('Scambio token Google fallito (${resp.statusCode}): ${resp.body}');
       }
 
       final data = jsonDecode(resp.body) as Map<String, dynamic>;
-      final expiresIn = (data['expires_in'] as num?)?.toInt() ?? 3500;
-      final session = GoogleDriveSession(
-        accessToken: data['access_token'] as String,
-        refreshToken: (data['refresh_token'] as String?) ?? '',
+      final driveMap = action == 'exchange_and_login'
+          ? (data['drive'] as Map<String, dynamic>)
+          : data;
+      final expiresIn = (driveMap['expires_in'] as num?)?.toInt() ?? 3500;
+      final driveSession = GoogleDriveSession(
+        accessToken: driveMap['access_token'] as String,
+        refreshToken: (driveMap['refresh_token'] as String?) ?? '',
         expiresAt: DateTime.now().toUtc().add(Duration(seconds: expiresIn)),
-        email: (data['email'] as String?) ?? '',
-        displayName: (data['display_name'] as String?) ?? '',
+        email: (driveMap['email'] as String?) ?? '',
+        displayName: (driveMap['display_name'] as String?) ?? '',
       );
-      _session = session;
-      await localStore.saveDriveSession(session);
-      return session;
+      _session = driveSession;
+      await localStore.saveDriveSession(driveSession);
+
+      AuthSession? authSession;
+      if (action == 'exchange_and_login' && data['supabase'] is Map<String, dynamic>) {
+        authSession = AuthSession.fromApiResponse(
+          SupabaseConfig.defaultUrl,
+          data['supabase'] as Map<String, dynamic>,
+        );
+      }
+      return (authSession: authSession, driveSession: driveSession);
     } finally {
       await sub.cancel();
       await server.close(force: true);

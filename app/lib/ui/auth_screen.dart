@@ -11,17 +11,20 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../config/supabase_config.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
+import '../services/google_drive_service.dart';
 import '../services/qr_protocol.dart';
 import 'controller_view.dart';
 
 class AuthScreen extends StatefulWidget {
   final ApiClient api;
+  final GoogleDriveRomService? driveService;
   final String initialServerUrl;
-  final void Function(AuthSession session) onAuthenticated;
+  final void Function(AuthSession session, {GoogleDriveSession? driveSession}) onAuthenticated;
 
   const AuthScreen({
     super.key,
     required this.api,
+    this.driveService,
     this.initialServerUrl = SupabaseConfig.defaultUrl,
     required this.onAuthenticated,
   });
@@ -69,6 +72,29 @@ class _AuthScreenState extends State<AuthScreen> {
       ? 'android'
       : (Platform.isWindows ? 'windows' : (Platform.isLinux ? 'linux' : 'other'));
   String get _deviceName => Platform.isAndroid ? 'Android Phone' : Platform.localHostname;
+
+  Future<void> _signInWithGoogle() async {
+    final drive = widget.driveService;
+    if (drive == null) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+      _infoMessage = null;
+    });
+    try {
+      final res = await drive.signInWithGoogleAndDrive(
+        deviceName: _deviceName,
+        platform: _platform,
+      );
+      if (mounted) {
+        widget.onAuthenticated(res.authSession, driveSession: res.driveSession);
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
 
   Future<void> _submitCredentials() async {
     setState(() {
@@ -400,6 +426,42 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                   ),
                 ] else ...[
+                  if (SupabaseConfig.isSupabaseUrl(_serverCtrl.text) &&
+                      widget.driveService != null) ...[
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                      ),
+                      onPressed: _loading ? null : _signInWithGoogle,
+                      icon: const Icon(Icons.add_to_drive_rounded, size: 20),
+                      label: const Text(
+                        'Continua con Google (Cloud + Drive)',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Accesso immediato: sincronizza salvataggi e collega automaticamente il tuo Google Drive per le ROM.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 11, color: Colors.white60),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 16),
+                      child: Row(
+                        children: [
+                          Expanded(child: Divider()),
+                          Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 10),
+                            child: Text(
+                              'oppure con email e password',
+                              style: TextStyle(fontSize: 12, color: Colors.white54),
+                            ),
+                          ),
+                          Expanded(child: Divider()),
+                        ],
+                      ),
+                    ),
+                  ],
                   TextField(
                     controller: _emailCtrl,
                     keyboardType: TextInputType.emailAddress,

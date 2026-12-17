@@ -72,6 +72,14 @@ class LocalStore {
     }
   }
 
+  Future<void> _restrictFilePermissions(File file) async {
+    if (Platform.isLinux || Platform.isMacOS) {
+      try {
+        await Process.run('chmod', ['600', file.path]);
+      } catch (_) {}
+    }
+  }
+
   Future<void> saveDriveSession(GoogleDriveSession? session) async {
     if (session == null) {
       if (await _driveSessionFile.exists()) await _driveSessionFile.delete();
@@ -79,6 +87,7 @@ class LocalStore {
     }
     final bytes = Uint8List.fromList(utf8.encode(jsonEncode(session.toJson())));
     await writeBytesAtomically(_driveSessionFile, bytes);
+    await _restrictFilePermissions(_driveSessionFile);
   }
 
   Future<void> clearSession() => saveSession(null);
@@ -90,6 +99,7 @@ class LocalStore {
     }
     final bytes = Uint8List.fromList(utf8.encode(jsonEncode(session.toJson())));
     await writeBytesAtomically(_sessionFile, bytes);
+    await _restrictFilePermissions(_sessionFile);
   }
 
   Future<List<LocalRomEntry>> loadLibrary() async {

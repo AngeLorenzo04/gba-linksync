@@ -551,8 +551,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       MaterialPageRoute(
         builder: (_) => AuthScreen(
           api: widget.api,
+          driveService: widget.driveService,
           initialServerUrl: _session?.serverUrl ?? SupabaseConfig.defaultUrl,
-          onAuthenticated: (session) async {
+          onAuthenticated: (session, {GoogleDriveSession? driveSession}) async {
             await widget.localStore.saveSession(session);
             widget.api.rememberSession(session);
             widget.presenceService.connect(session);
@@ -561,8 +562,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
               if (mounted) setState(() => _remoteActive = list);
             });
             if (mounted) {
-              setState(() => _session = session);
+              setState(() {
+                _session = session;
+                if (driveSession != null) {
+                  _driveSession = driveSession;
+                }
+              });
               Navigator.pop(context);
+              if (driveSession != null) {
+                unawaited(_refreshCloudRoms(silent: true));
+              }
             }
           },
         ),
