@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
-typedef _PresentFrameNative = ffi.Void Function(ffi.Pointer<ffi.Uint8> rgba);
+typedef PresentFrameNative = ffi.Void Function(ffi.Pointer<ffi.Uint8> rgba);
 typedef _PresentFrameDart = void Function(ffi.Pointer<ffi.Uint8> rgba);
 
 /// Native desktop bridge for:
@@ -13,6 +13,7 @@ class DesktopWindow {
   static const MethodChannel _channel = MethodChannel('gba_linksync/window');
 
   static _PresentFrameDart? _presentFn;
+  static ffi.Pointer<ffi.NativeFunction<PresentFrameNative>>? _presentNativePtr;
   static bool _presentLookupDone = false;
 
   static Future<void> setFullscreen(bool enabled) async {
@@ -38,16 +39,26 @@ class DesktopWindow {
     }
   }
 
+  /// Native C function pointer for gba_linksync_present_frame (passed directly to the
+  /// dedicated native mGBA emulation pthread for 0%-Dart-overhead presentation).
+  static ffi.Pointer<ffi.NativeFunction<PresentFrameNative>>? get presentFrameNativePointer {
+    if (!Platform.isLinux) return null;
+    _ensurePresentFn();
+    return _presentNativePtr;
+  }
+
   static void _ensurePresentFn() {
     if (_presentLookupDone) return;
     _presentLookupDone = true;
     try {
       final exe = ffi.DynamicLibrary.executable();
-      _presentFn = exe.lookupFunction<_PresentFrameNative, _PresentFrameDart>(
+      final ptr = exe.lookup<ffi.NativeFunction<PresentFrameNative>>(
         'gba_linksync_present_frame',
-        isLeaf: true,
       );
+      _presentNativePtr = ptr;
+      _presentFn = ptr.asFunction<_PresentFrameDart>(isLeaf: true);
     } catch (_) {
+      _presentNativePtr = null;
       _presentFn = null;
     }
   }

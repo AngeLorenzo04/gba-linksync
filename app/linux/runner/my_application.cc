@@ -70,19 +70,38 @@ static GbaVideoTexture* gba_video_texture_new() {
 static FlTextureRegistrar* g_texture_registrar = nullptr;
 static GbaVideoTexture* g_video_texture = nullptr;
 static int64_t g_video_texture_id = -1;
+static std::atomic<bool> g_frame_notify_pending{false};
+static std::atomic<bool> g_texture_alive{false};
 
-// Exported direct C entry point called from Dart leaf FFI (~20 microseconds, zero allocations).
+static gboolean gba_notify_texture_on_main_thread(gpointer user_data) {
+  (void)user_data;
+  g_frame_notify_pending.store(false, std::memory_order_release);
+  if (g_texture_alive.load(std::memory_order_acquire) && g_texture_registrar &&
+      g_video_texture) {
+    fl_texture_registrar_mark_texture_frame_available(
+        g_texture_registrar, FL_TEXTURE(g_video_texture));
+  }
+  return G_SOURCE_REMOVE;
+}
+
+// Exported direct C entry point callable safely from EITHER the GTK main thread
+// OR our dedicated native C emulation pthread (~15us memcpy, lock-free triple buffer,
+// coalesced high-priority GLib main-loop notification).
 extern "C" __attribute__((visibility("default"))) void
 gba_linksync_present_frame(const uint8_t* rgba) {
-  if (!rgba || !g_video_texture || !g_texture_registrar) {
+  if (!rgba || !g_texture_alive.load(std::memory_order_acquire) ||
+      !g_video_texture || !g_texture_registrar) {
     return;
   }
   const int w = g_video_texture->write_idx;
   memcpy(g_video_texture->buffers[w], rgba, kGbaRgbaBytes);
   g_video_texture->ready_idx.store(w, std::memory_order_release);
   g_video_texture->write_idx = (w + 1) % 3;
-  fl_texture_registrar_mark_texture_frame_available(
-      g_texture_registrar, FL_TEXTURE(g_video_texture));
+  if (!g_frame_notify_pending.exchange(true, std::memory_order_acq_rel)) {
+    g_main_context_invoke_full(nullptr, G_PRIORITY_HIGH_IDLE,
+                               gba_notify_texture_on_main_thread, nullptr,
+                               nullptr);
+  }
 }
 
 struct _MyApplication {
@@ -191,6 +210,7 @@ static void my_application_activate(GApplication* application) {
     if (fl_texture_registrar_register_texture(g_texture_registrar,
                                               FL_TEXTURE(g_video_texture))) {
       g_video_texture_id = fl_texture_get_id(FL_TEXTURE(g_video_texture));
+      g_texture_alive.store(true, std::memory_order_release);
     }
   }
 
@@ -245,6 +265,7 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  g_texture_alive.store(false, std::memory_order_release);
   if (g_texture_registrar && g_video_texture) {
     fl_texture_registrar_unregister_texture(g_texture_registrar,
                                             FL_TEXTURE(g_video_texture));

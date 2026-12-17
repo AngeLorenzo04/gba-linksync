@@ -80,6 +80,8 @@ class _EmulatorScreenState extends State<EmulatorScreen>
   bool _useBufA = true;
   int _inFlightDecodes = 0;
   int? _nativeTextureId;
+  bool _usingNativeLoop = false;
+  Timer? _nativeFpsTimer;
   final ValueNotifier<ui.Image?> _frameNotifier = ValueNotifier<ui.Image?>(null);
   final ValueNotifier<double> _fpsNotifier = ValueNotifier<double>(0.0);
   final ValueNotifier<int> _touchVisualMask = ValueNotifier<int>(0);
@@ -132,10 +134,28 @@ class _EmulatorScreenState extends State<EmulatorScreen>
       if (savedFps is int) _targetFps = savedFps;
       if (savedSmooth is bool) _smoothFilter = savedSmooth;
     });
+    _syncNativeLoopConfig();
+  }
+
+  int _computeEffectiveNativeTargetFps() {
+    if (_turboTabHeld || _targetFps == 0 || (_fastForwardHeld && _targetFps >= 240)) {
+      return 0; // MAX Turbo
+    }
+    if (_fastForwardHeld) {
+      return _targetFps < 240 ? 240 : _targetFps;
+    }
+    return _targetFps;
+  }
+
+  void _syncNativeLoopConfig() {
+    if (!_usingNativeLoop) return;
+    _emu?.setNativeTargetFps(_computeEffectiveNativeTargetFps());
+    _emu?.setNativePaused(_paused);
   }
 
   Future<void> _setTargetFps(int fps) async {
     setState(() => _targetFps = fps);
+    _syncNativeLoopConfig();
     final prefs = await widget.localStore.loadPrefs();
     prefs['target_fps'] = fps;
     await widget.localStore.savePrefs(prefs);
@@ -232,7 +252,25 @@ class _EmulatorScreenState extends State<EmulatorScreen>
       }
 
       _autoSaveWatcher = Timer.periodic(const Duration(seconds: 2), (_) => _checkInGameSave());
-      _ticker = createTicker(_onTick)..start();
+      final presentPtr = DesktopWindow.presentFrameNativePointer;
+      if (_nativeTextureId != null &&
+          presentPtr != null &&
+          emu.startNativeLoop(
+            targetFps: _computeEffectiveNativeTargetFps(),
+            presentCallback: presentPtr,
+          )) {
+        // Dedicated native C pthread runs mGBA decoupled from GTK/Dart UI thread
+        // (zero Dart per-frame work, exact CLOCK_MONOTONIC pacing).
+        _usingNativeLoop = true;
+        _syncNativeLoopConfig();
+        _nativeFpsTimer = Timer.periodic(const Duration(milliseconds: 400), (_) {
+          if (mounted && _emu != null) {
+            _fpsNotifier.value = _emu!.nativeMeasuredFps;
+          }
+        });
+      } else {
+        _ticker = createTicker(_onTick)..start();
+      }
       if (mounted) setState(() {});
 
       // Check cloud for a newer save in background without EVER blocking gameplay
@@ -348,6 +386,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
     final remoteFF = (mask & GbaKeys.fastForward) != 0;
     if (remoteFF != _fastForwardHeld) {
       _fastForwardHeld = remoteFF;
+      _syncNativeLoopConfig();
     }
     _applyCombinedKeys();
   }
@@ -530,6 +569,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
   Future<void> _handleIncomingHandoff(HandoffRequestEvent event) async {
     if (!mounted) return;
     setState(() => _paused = true);
+    _syncNativeLoopConfig();
     _showSyncToast('Handoff verso PC in corso...');
 
     final revId = await _saveAndSyncNow(note: 'Handoff verso PC');
@@ -554,7 +594,10 @@ class _EmulatorScreenState extends State<EmulatorScreen>
         );
       }
     }
-    if (mounted) setState(() => _paused = false);
+    if (mounted) {
+      setState(() => _paused = false);
+      _syncNativeLoopConfig();
+    }
   }
 
   Future<String?> _saveAndSyncNow({String note = ''}) async {
@@ -642,6 +685,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
 
   Future<void> _openBranches() async {
     _paused = true;
+    _syncNativeLoopConfig();
     await _saveAndSyncNow(note: 'Auto-save prima del cambio branch');
     if (!mounted) return;
     if (Platform.isAndroid) {
@@ -678,6 +722,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
       _showSyncToast('Ramo attivo: ${switched.name}');
     }
     _paused = false;
+    _syncNativeLoopConfig();
   }
 
   void _openEmulationSettings() {
@@ -842,6 +887,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
       final down = event is KeyDownEvent || event is KeyRepeatEvent;
       if (_turboTabHeld != down) {
         setState(() => _turboTabHeld = down);
+        _syncNativeLoopConfig();
       }
       return true;
     }
@@ -853,6 +899,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
     if (bit == GbaKeys.fastForward) {
       if (_fastForwardHeld != down) {
         setState(() => _fastForwardHeld = down);
+        _syncNativeLoopConfig();
       }
       return true;
     }
@@ -923,8 +970,10 @@ class _EmulatorScreenState extends State<EmulatorScreen>
     }
     _toastTimer?.cancel();
     _autoSaveWatcher?.cancel();
+    _nativeFpsTimer?.cancel();
     _handoffSub?.cancel();
     _ticker?.dispose();
+    _emu?.stopNativeLoop();
     widget.presenceService.announceIdle();
     if (_ownsUdpReceiver) _udpReceiver?.stop();
     _frameNotifier.value?.dispose();
@@ -937,45 +986,42 @@ class _EmulatorScreenState extends State<EmulatorScreen>
   }
 
   Widget _buildGameScreen({bool borderless = false}) {
+    final screenContent = RepaintBoundary(
+      child: _nativeTextureId != null
+          ? Texture(
+              textureId: _nativeTextureId!,
+              filterQuality: _smoothFilter ? FilterQuality.medium : FilterQuality.none,
+            )
+          : ValueListenableBuilder<ui.Image?>(
+              valueListenable: _frameNotifier,
+              builder: (_, image, _) {
+                if (image == null) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                return RawImage(
+                  image: image,
+                  fit: BoxFit.contain,
+                  filterQuality: _smoothFilter ? FilterQuality.medium : FilterQuality.none,
+                );
+              },
+            ),
+    );
+
     return AspectRatio(
       aspectRatio: gbaWidth / gbaHeight,
-      child: RepaintBoundary(
-        child: Container(
-          decoration: borderless
-              ? const BoxDecoration(color: Colors.black)
-              : BoxDecoration(
-                  color: const Color(0xFF0A0812),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AppColors.accent.withValues(alpha: 0.35), width: 1.5),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppColors.primary.withValues(alpha: 0.24),
-                      blurRadius: 28,
-                      spreadRadius: 1,
-                    ),
-                  ],
+      child: borderless
+          ? ColoredBox(color: Colors.black, child: screenContent)
+          : Container(
+              padding: const EdgeInsets.all(1.5),
+              decoration: BoxDecoration(
+                color: const Color(0xFF0A0812),
+                border: Border.all(
+                  color: AppColors.accent.withValues(alpha: 0.42),
+                  width: 1.5,
                 ),
-          clipBehavior: borderless ? Clip.none : Clip.antiAlias,
-          child: _nativeTextureId != null
-              ? Texture(
-                  textureId: _nativeTextureId!,
-                  filterQuality: _smoothFilter ? FilterQuality.medium : FilterQuality.none,
-                )
-              : ValueListenableBuilder<ui.Image?>(
-                  valueListenable: _frameNotifier,
-                  builder: (_, image, _) {
-                    if (image == null) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    return RawImage(
-                      image: image,
-                      fit: BoxFit.contain,
-                      filterQuality: _smoothFilter ? FilterQuality.medium : FilterQuality.none,
-                    );
-                  },
-                ),
-        ),
-      ),
+              ),
+              child: screenContent,
+            ),
     );
   }
 
@@ -1615,7 +1661,10 @@ class _EmulatorScreenState extends State<EmulatorScreen>
           IconButton(
             tooltip: _paused ? 'Riprendi' : 'Pausa',
             icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
-            onPressed: () => setState(() => _paused = !_paused),
+            onPressed: () {
+              setState(() => _paused = !_paused);
+              _syncNativeLoopConfig();
+            },
           ),
         ],
       ),

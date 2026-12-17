@@ -60,6 +60,40 @@ typedef _SramHashDart = int Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
 typedef _VideoBufNative = ffi.Pointer<ffi.Uint8> Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
 typedef _VideoBufDart = ffi.Pointer<ffi.Uint8> Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
 
+typedef _CopyRgbaNative = ffi.Void Function(
+  ffi.Pointer<_MgbaBridgeOpaque> ctx,
+  ffi.Pointer<ffi.Uint8> outRgba,
+);
+typedef _CopyRgbaDart = void Function(
+  ffi.Pointer<_MgbaBridgeOpaque> ctx,
+  ffi.Pointer<ffi.Uint8> outRgba,
+);
+
+typedef MgbaPresentCallbackNative = ffi.Void Function(ffi.Pointer<ffi.Uint8> rgba);
+
+typedef _StartLoopNative = ffi.Int32 Function(
+  ffi.Pointer<_MgbaBridgeOpaque> ctx,
+  ffi.Int32 targetFps,
+  ffi.Pointer<ffi.NativeFunction<MgbaPresentCallbackNative>> presentCb,
+);
+typedef _StartLoopDart = int Function(
+  ffi.Pointer<_MgbaBridgeOpaque> ctx,
+  int targetFps,
+  ffi.Pointer<ffi.NativeFunction<MgbaPresentCallbackNative>> presentCb,
+);
+
+typedef _StopLoopNative = ffi.Void Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
+typedef _StopLoopDart = void Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
+
+typedef _SetTargetFpsNative = ffi.Void Function(ffi.Pointer<_MgbaBridgeOpaque> ctx, ffi.Int32 targetFps);
+typedef _SetTargetFpsDart = void Function(ffi.Pointer<_MgbaBridgeOpaque> ctx, int targetFps);
+
+typedef _SetPausedNative = ffi.Void Function(ffi.Pointer<_MgbaBridgeOpaque> ctx, ffi.Int32 paused);
+typedef _SetPausedDart = void Function(ffi.Pointer<_MgbaBridgeOpaque> ctx, int paused);
+
+typedef _GetMeasuredFpsX10Native = ffi.Uint32 Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
+typedef _GetMeasuredFpsX10Dart = int Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
+
 typedef _CloneSramNative = ffi.Size Function(
   ffi.Pointer<_MgbaBridgeOpaque> ctx,
   ffi.Pointer<ffi.Pointer<ffi.Uint8>> outBuf,
@@ -97,6 +131,12 @@ class MgbaBridgeBindings {
   late final _StepFramesDart _stepFrames;
   late final _SramHashDart _sramHash;
   late final _VideoBufDart _videoBuffer;
+  late final _CopyRgbaDart _copyRgba;
+  late final _StartLoopDart _startLoop;
+  late final _StopLoopDart _stopLoop;
+  late final _SetTargetFpsDart _setTargetFps;
+  late final _SetPausedDart _setPaused;
+  late final _GetMeasuredFpsX10Dart _getMeasuredFpsX10;
   late final _CloneSramDart _cloneSram;
   late final _RestoreSramDart _restoreSram;
   late final _FreeDart _nativeFree;
@@ -113,6 +153,15 @@ class MgbaBridgeBindings {
     _stepFrames = _lib.lookupFunction<_StepFramesNative, _StepFramesDart>('mgba_bridge_step_frames', isLeaf: true);
     _sramHash = _lib.lookupFunction<_SramHashNative, _SramHashDart>('mgba_bridge_sram_hash', isLeaf: true);
     _videoBuffer = _lib.lookupFunction<_VideoBufNative, _VideoBufDart>('mgba_bridge_video_buffer', isLeaf: true);
+    _copyRgba = _lib.lookupFunction<_CopyRgbaNative, _CopyRgbaDart>('mgba_bridge_copy_rgba', isLeaf: true);
+    _startLoop = _lib.lookupFunction<_StartLoopNative, _StartLoopDart>('mgba_bridge_start_loop');
+    _stopLoop = _lib.lookupFunction<_StopLoopNative, _StopLoopDart>('mgba_bridge_stop_loop');
+    _setTargetFps = _lib.lookupFunction<_SetTargetFpsNative, _SetTargetFpsDart>('mgba_bridge_set_target_fps', isLeaf: true);
+    _setPaused = _lib.lookupFunction<_SetPausedNative, _SetPausedDart>('mgba_bridge_set_paused', isLeaf: true);
+    _getMeasuredFpsX10 = _lib.lookupFunction<_GetMeasuredFpsX10Native, _GetMeasuredFpsX10Dart>(
+      'mgba_bridge_get_measured_fps_x10',
+      isLeaf: true,
+    );
     _cloneSram = _lib.lookupFunction<_CloneSramNative, _CloneSramDart>('mgba_bridge_clone_sram');
     _restoreSram = _lib.lookupFunction<_RestoreSramNative, _RestoreSramDart>('mgba_bridge_restore_sram');
     _nativeFree = _lib.lookupFunction<_FreeNative, _FreeDart>('mgba_bridge_free');
@@ -232,11 +281,54 @@ class MgbaEmulator {
     target.setRange(0, gbaRgbaSize, ptr.asTypedList(gbaRgbaSize));
   }
 
-  /// Copies the current 240x160 RGBA8888 frame out of native memory.
+  /// Starts the dedicated native C emulation thread (Linux Desktop) with direct GPU texture presentation.
+  bool startNativeLoop({
+    required int targetFps,
+    required ffi.Pointer<ffi.NativeFunction<MgbaPresentCallbackNative>> presentCallback,
+  }) {
+    final ctx = _ensureOpen();
+    if (!_romLoaded || presentCallback == ffi.nullptr) return false;
+    return _bindings._startLoop(ctx, targetFps, presentCallback) == 1;
+  }
+
+  /// Stops and joins the native C emulation thread if running.
+  void stopNativeLoop() {
+    final ctx = _ctx;
+    if (ctx == null || ctx == ffi.nullptr) return;
+    _bindings._stopLoop(ctx);
+  }
+
+  /// Atomically updates the target FPS (0 = MAX Turbo) of the running native C thread.
+  void setNativeTargetFps(int targetFps) {
+    final ctx = _ctx;
+    if (ctx == null || ctx == ffi.nullptr) return;
+    _bindings._setTargetFps(ctx, targetFps);
+  }
+
+  /// Atomically pauses or resumes the running native C thread.
+  void setNativePaused(bool paused) {
+    final ctx = _ctx;
+    if (ctx == null || ctx == ffi.nullptr) return;
+    _bindings._setPaused(ctx, paused ? 1 : 0);
+  }
+
+  /// Reads the atomically measured emulation FPS from the native C thread.
+  double get nativeMeasuredFps {
+    final ctx = _ctx;
+    if (ctx == null || ctx == ffi.nullptr) return 0.0;
+    return _bindings._getMeasuredFpsX10(ctx) / 10.0;
+  }
+
+  /// Copies the current 240x160 RGBA8888 frame out of native memory (thread-safe).
   Uint8List copyRgbaFrame() {
-    final out = Uint8List(gbaRgbaSize);
-    copyRgbaFrameInto(out);
-    return out;
+    final ctx = _ensureOpen();
+    final ptr = calloc<ffi.Uint8>(gbaRgbaSize);
+    try {
+      _bindings._copyRgba(ctx, ptr);
+      return Uint8List.fromList(ptr.asTypedList(gbaRgbaSize));
+    } finally {
+      calloc.free(ptr);
+    }
   }
 
   /// Encodes the current framebuffer into a PNG screenshot synchronously.

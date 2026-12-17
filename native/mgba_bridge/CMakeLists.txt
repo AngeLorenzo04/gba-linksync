@@ -43,6 +43,10 @@ target_include_directories(mgba_bridge
 target_link_libraries(mgba_bridge PRIVATE mgba)
 if(UNIX)
     target_link_libraries(mgba_bridge PRIVATE m)
+    if(NOT ANDROID)
+        find_package(Threads REQUIRED)
+        target_link_libraries(mgba_bridge PRIVATE Threads::Threads)
+    endif()
 endif()
 
 # Always optimize emulation core even when Flutter runs in Debug mode

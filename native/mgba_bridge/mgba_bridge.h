@@ -49,6 +49,29 @@ MGBA_BRIDGE_API uint64_t mgba_bridge_sram_hash(MgbaBridge* ctx);
 /* Pointer to internal 240x160x4 RGBA8888 framebuffer (valid until destroy). */
 MGBA_BRIDGE_API const uint8_t* mgba_bridge_video_buffer(const MgbaBridge* ctx);
 
+/* Thread-safe copy of the latest 240x160x4 RGBA8888 framebuffer into caller buffer. */
+MGBA_BRIDGE_API void mgba_bridge_copy_rgba(MgbaBridge* ctx, uint8_t* out_rgba);
+
+/* Callback invoked by the dedicated native emulation thread whenever a new RGBA frame is ready. */
+typedef void (*MgbaPresentCallback)(const uint8_t* rgba);
+
+/* Start a dedicated native emulation thread decoupled from the UI thread (Linux desktop).
+   target_fps: 60/90/120/144/240, or 0 for MAX Turbo.
+   Returns 1 if started, 0 if unsupported on this platform or ROM not loaded. */
+MGBA_BRIDGE_API int mgba_bridge_start_loop(MgbaBridge* ctx, int target_fps, MgbaPresentCallback present_cb);
+
+/* Stop and join the native emulation thread (safe to call even if not running). */
+MGBA_BRIDGE_API void mgba_bridge_stop_loop(MgbaBridge* ctx);
+
+/* Atomically update target FPS (0 = MAX Turbo) while the native emulation loop is running. */
+MGBA_BRIDGE_API void mgba_bridge_set_target_fps(MgbaBridge* ctx, int target_fps);
+
+/* Atomically pause/resume (1 = paused, 0 = running) the native emulation loop. */
+MGBA_BRIDGE_API void mgba_bridge_set_paused(MgbaBridge* ctx, int paused);
+
+/* Atomically read measured emulation FPS * 10 (e.g., 600 = 60.0 FPS, 1200 = 120.0 FPS). */
+MGBA_BRIDGE_API uint32_t mgba_bridge_get_measured_fps_x10(const MgbaBridge* ctx);
+
 /* Drain interleaved stereo int16 PCM samples produced since last call. Returns number of stereo frames written. */
 MGBA_BRIDGE_API int mgba_bridge_read_audio(MgbaBridge* ctx, int16_t* out_stereo_pcm, int max_frames);
 
