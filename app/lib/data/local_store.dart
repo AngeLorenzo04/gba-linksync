@@ -24,6 +24,7 @@ class LocalStore {
   File get _sessionFile => File(p.join(rootDir.path, 'session.json'));
   File get _libraryFile => File(p.join(rootDir.path, 'library.json'));
   File get _queueFile => File(p.join(rootDir.path, 'pending_queue.json'));
+  File get _prefsFile => File(p.join(rootDir.path, 'prefs.json'));
 
   File savFileFor(String romSha256, String branchKey) =>
       File(p.join(rootDir.path, 'saves', romSha256, '$branchKey.sav'));
@@ -39,6 +40,21 @@ class LocalStore {
     } catch (_) {
       return null;
     }
+  }
+
+  Future<Map<String, dynamic>> loadPrefs() async {
+    if (!await _prefsFile.exists()) return {};
+    try {
+      final raw = jsonDecode(await _prefsFile.readAsString());
+      return raw is Map<String, dynamic> ? raw : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> savePrefs(Map<String, dynamic> prefs) async {
+    final encoded = jsonEncode(prefs);
+    await writeBytesAtomically(_prefsFile, Uint8List.fromList(utf8.encode(encoded)));
   }
 
   Future<void> clearSession() => saveSession(null);

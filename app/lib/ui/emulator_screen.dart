@@ -14,6 +14,7 @@ import '../emulator/mgba_ffi.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/controller_udp.dart';
+import '../services/desktop_window.dart';
 import '../services/presence_service.dart';
 import '../services/qr_protocol.dart';
 import '../services/sync_service.dart';
@@ -58,23 +59,28 @@ class _EmulatorScreenState extends State<EmulatorScreen>
   double _frameAccumulatorMs = 0;
   int _frameSkipCounter = 0;
 
-  // Emulation tuning parameters (0.0 = MAX / Turbo uncapped)
-  double _speedMultiplier = 1.0;
+  // Emulation tuning parameters: targetFps 0 = MAX (Turbo uncapped)
+  // Desktop defaults to 120 FPS (snappy high-FPS play); Android defaults to 60 FPS (battery friendly)
+  int _targetFps = Platform.isAndroid ? 60 : 120;
   int _frameSkip = 0;
   bool _smoothFilter = false;
   bool _showFps = true;
   double _controlsOpacity = 0.72;
   bool _turboTabHeld = false;
+  bool _isFullscreen = false;
+  bool _fullscreenHudVisible = false;
 
   // Non-blocking background cloud update banner (when offline-first boot finds a newer cloud save)
   BranchInfo? _newerCloudBranch;
 
-  // Isolated notifiers so the 60Hz framebuffer never rebuilds Scaffold/controls
-  final Uint8List _rgbaScratch = Uint8List(gbaRgbaSize);
+  // Double-buffered RGBA scratch buffers so GPU decode never stalls every other VSync
+  final Uint8List _rgbaBufA = Uint8List(gbaRgbaSize);
+  final Uint8List _rgbaBufB = Uint8List(gbaRgbaSize);
+  bool _useBufA = true;
+  int _inFlightDecodes = 0;
   final ValueNotifier<ui.Image?> _frameNotifier = ValueNotifier<ui.Image?>(null);
   final ValueNotifier<double> _fpsNotifier = ValueNotifier<double>(0.0);
   final ValueNotifier<int> _touchVisualMask = ValueNotifier<int>(0);
-  bool _decodingFrame = false;
   int _fpsFrameCount = 0;
   DateTime _fpsWindowStart = DateTime.now();
 
@@ -111,7 +117,36 @@ class _EmulatorScreenState extends State<EmulatorScreen>
     if (Platform.isAndroid) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     }
+    _loadSavedPrefs();
     _bootEmulator();
+  }
+
+  Future<void> _loadSavedPrefs() async {
+    final prefs = await widget.localStore.loadPrefs();
+    final savedFps = prefs['target_fps'];
+    final savedSmooth = prefs['smooth_filter'];
+    if (!mounted) return;
+    setState(() {
+      if (savedFps is int) _targetFps = savedFps;
+      if (savedSmooth is bool) _smoothFilter = savedSmooth;
+    });
+  }
+
+  Future<void> _setTargetFps(int fps) async {
+    setState(() => _targetFps = fps);
+    final prefs = await widget.localStore.loadPrefs();
+    prefs['target_fps'] = fps;
+    await widget.localStore.savePrefs(prefs);
+  }
+
+  Future<void> _toggleFullscreen([bool? force]) async {
+    final next = force ?? !_isFullscreen;
+    if (next == _isFullscreen) return;
+    setState(() {
+      _isFullscreen = next;
+      _fullscreenHudVisible = false;
+    });
+    await DesktopWindow.setFullscreen(next);
   }
 
   void _showSyncToast(String msg) {
@@ -218,14 +253,14 @@ class _EmulatorScreenState extends State<EmulatorScreen>
         : (elapsed - _lastTick).inMicroseconds / 1000.0;
     _lastTick = elapsed;
 
-    final isUncapped = _turboTabHeld || _speedMultiplier == 0.0;
-    final effectiveSpeed = _fastForwardHeld
-        ? (_speedMultiplier > 4.0 ? _speedMultiplier : 4.0)
-        : _speedMultiplier;
+    final isUncapped = _turboTabHeld || _targetFps == 0 || (_fastForwardHeld && _targetFps >= 240);
+    final effectiveFps = _fastForwardHeld
+        ? (_targetFps < 240 ? 240 : _targetFps)
+        : _targetFps;
 
     _frameSkipCounter++;
     final shouldRender =
-        !_decodingFrame && (_frameSkip == 0 || (_frameSkipCounter % (_frameSkip + 1) == 0));
+        _inFlightDecodes < 2 && (_frameSkip == 0 || (_frameSkipCounter % (_frameSkip + 1) == 0));
 
     int framesRun = 0;
 
@@ -240,15 +275,15 @@ class _EmulatorScreenState extends State<EmulatorScreen>
       emu.stepFrames(1, renderLast: shouldRender);
       framesRun += 1;
       _frameAccumulatorMs = 0;
-    } else if (effectiveSpeed == 1.0 && dtMs >= 13.0 && dtMs <= 21.0) {
+    } else if (effectiveFps == 60 && dtMs >= 13.0 && dtMs <= 21.0) {
       // Lock cleanly 1:1 to 60Hz desktop VSync to eliminate 16.67ms vs 16.74ms micro-stutters
       _frameAccumulatorMs = 0;
       emu.stepFrames(1, renderLast: shouldRender);
       framesRun = 1;
     } else {
-      final targetStepMs = _gbaFrameMs / effectiveSpeed;
-      _frameAccumulatorMs += dtMs.clamp(0.0, _gbaFrameMs * 2.0);
-      final maxBurst = (effectiveSpeed * 2.0).ceil().clamp(2, 20);
+      final targetStepMs = 1000.0 / effectiveFps;
+      _frameAccumulatorMs += dtMs.clamp(0.0, _gbaFrameMs * 2.5);
+      final maxBurst = ((effectiveFps / 30.0).ceil()).clamp(2, 24);
       while (_frameAccumulatorMs >= targetStepMs && framesRun < maxBurst) {
         _frameAccumulatorMs -= targetStepMs;
         framesRun++;
@@ -258,15 +293,17 @@ class _EmulatorScreenState extends State<EmulatorScreen>
     }
 
     if (shouldRender) {
-      _decodingFrame = true;
-      emu.copyRgbaFrameInto(_rgbaScratch);
+      _inFlightDecodes++;
+      final buf = _useBufA ? _rgbaBufA : _rgbaBufB;
+      _useBufA = !_useBufA;
+      emu.copyRgbaFrameInto(buf);
       ui.decodeImageFromPixels(
-        _rgbaScratch,
+        buf,
         gbaWidth,
         gbaHeight,
         ui.PixelFormat.rgba8888,
         (image) {
-          _decodingFrame = false;
+          _inFlightDecodes = (_inFlightDecodes - 1).clamp(0, 4);
           if (!mounted) {
             image.dispose();
             return;
@@ -650,24 +687,24 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 14),
-              const Text('Velocità emulazione', style: TextStyle(fontWeight: FontWeight.w600)),
+              const Text('Limite FPS / Velocità (salvato in automatico)', style: TextStyle(fontWeight: FontWeight.w600)),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  (1.0, '1x (60 FPS)'),
-                  (1.5, '1.5x'),
-                  (2.0, '2x (120 FPS)'),
-                  (4.0, '4x (240 FPS)'),
-                  (8.0, '8x (480 FPS)'),
-                  (0.0, 'MAX (Turbo)'),
+                  (60, '60 FPS (1x GBA)'),
+                  (90, '90 FPS (1.5x)'),
+                  (120, '120 FPS (2x)'),
+                  (144, '144 FPS (2.4x)'),
+                  (240, '240 FPS (4x)'),
+                  (0, 'MAX (Turbo)'),
                 ].map((pair) {
                   return ChoiceChip(
                     label: Text(pair.$2),
-                    selected: _speedMultiplier == pair.$1,
+                    selected: _targetFps == pair.$1,
                     onSelected: (_) {
-                      setState(() => _speedMultiplier = pair.$1);
+                      _setTargetFps(pair.$1);
                       setSheetState(() {});
                     },
                   );
@@ -763,23 +800,34 @@ class _EmulatorScreenState extends State<EmulatorScreen>
   }
 
   String get _speedLabel {
-    if (_turboTabHeld || _speedMultiplier == 0.0) return 'MAX';
-    if (_fastForwardHeld) return '4x';
-    return _speedMultiplier == _speedMultiplier.roundToDouble()
-        ? '${_speedMultiplier.toInt()}x'
-        : '${_speedMultiplier}x';
+    if (_turboTabHeld || _targetFps == 0) return 'MAX';
+    if (_fastForwardHeld) return _targetFps < 240 ? '240 FPS' : 'MAX';
+    return '$_targetFps FPS';
   }
 
   void _cycleSpeedPreset() {
-    const presets = [1.0, 2.0, 4.0, 0.0];
-    final idx = presets.indexOf(_speedMultiplier);
-    setState(() => _speedMultiplier = presets[(idx + 1) % presets.length]);
+    const presets = [60, 90, 120, 144, 240, 0];
+    final idx = presets.indexOf(_targetFps);
+    _setTargetFps(presets[(idx + 1) % presets.length]);
   }
 
   bool _onHardwareKey(KeyEvent event) {
-    if (!mounted || _paused) return false;
+    if (!mounted) return false;
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) return false;
+
+    if (event is KeyDownEvent) {
+      if (event.logicalKey == LogicalKeyboardKey.f11) {
+        _toggleFullscreen();
+        return true;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.escape && _isFullscreen) {
+        _toggleFullscreen(false);
+        return true;
+      }
+    }
+
+    if (_paused) return false;
 
     if (event.logicalKey == LogicalKeyboardKey.tab) {
       final down = event is KeyDownEvent || event is KeyRepeatEvent;
@@ -854,6 +902,9 @@ class _EmulatorScreenState extends State<EmulatorScreen>
 
   @override
   void dispose() {
+    if (_isFullscreen) {
+      DesktopWindow.setFullscreen(false);
+    }
     if (!Platform.isAndroid) {
       HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     }
@@ -876,17 +927,19 @@ class _EmulatorScreenState extends State<EmulatorScreen>
     super.dispose();
   }
 
-  Widget _buildGameScreen() {
+  Widget _buildGameScreen({bool borderless = false}) {
     return AspectRatio(
       aspectRatio: gbaWidth / gbaHeight,
       child: RepaintBoundary(
         child: Container(
-          decoration: BoxDecoration(
-            color: const Color(0xFF0A0A0E),
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: Colors.white12),
-          ),
-          clipBehavior: Clip.antiAlias,
+          decoration: borderless
+              ? const BoxDecoration(color: Colors.black)
+              : BoxDecoration(
+                  color: const Color(0xFF0A0A0E),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: Colors.white12),
+                ),
+          clipBehavior: borderless ? Clip.none : Clip.antiAlias,
           child: ValueListenableBuilder<ui.Image?>(
             valueListenable: _frameNotifier,
             builder: (_, image, _) {
@@ -1347,6 +1400,85 @@ class _EmulatorScreenState extends State<EmulatorScreen>
   }
 
   Widget _buildDesktopLayout() {
+    if (_isFullscreen) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: MouseRegion(
+          onHover: (_) {
+            if (!_fullscreenHudVisible) setState(() => _fullscreenHudVisible = true);
+          },
+          onExit: (_) {
+            if (_fullscreenHudVisible) setState(() => _fullscreenHudVisible = false);
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Center(child: _buildGameScreen(borderless: true)),
+              Positioned(
+                top: 14,
+                right: 16,
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 180),
+                  opacity: _fullscreenHudVisible ? 0.92 : 0.22,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.78),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: Colors.white12),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_showFps)
+                          ValueListenableBuilder<double>(
+                            valueListenable: _fpsNotifier,
+                            builder: (_, fps, _) => Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: Text(
+                                '${fps.toStringAsFixed(0)} FPS',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: fps >= 80 ? Colors.cyanAccent : Colors.tealAccent,
+                                ),
+                              ),
+                            ),
+                          ),
+                        InkWell(
+                          onTap: _cycleSpeedPreset,
+                          borderRadius: BorderRadius.circular(14),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            child: Text(
+                              _speedLabel,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.amberAccent,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Esci da Fullscreen (F11 / Esc)',
+                          icon: const Icon(Icons.fullscreen_exit, size: 18),
+                          onPressed: () => _toggleFullscreen(false),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              _buildSyncToastOverlay(),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -1383,13 +1515,13 @@ class _EmulatorScreenState extends State<EmulatorScreen>
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: ActionChip(
-              tooltip: 'Cambia velocità (1x → 2x → 4x → MAX Turbo)',
+              tooltip: 'Cambia limite FPS (60 → 90 → 120 → 144 → 240 → MAX)',
               avatar: Icon(
-                _speedMultiplier == 0.0 || _turboTabHeld || _fastForwardHeld
+                _targetFps == 0 || _turboTabHeld || _fastForwardHeld
                     ? Icons.bolt
                     : Icons.speed,
                 size: 16,
-                color: _speedMultiplier != 1.0 || _turboTabHeld || _fastForwardHeld
+                color: _targetFps != 60 || _turboTabHeld || _fastForwardHeld
                     ? Colors.amberAccent
                     : Colors.tealAccent,
               ),
@@ -1398,7 +1530,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
-                  color: _speedMultiplier != 1.0 || _turboTabHeld || _fastForwardHeld
+                  color: _targetFps != 60 || _turboTabHeld || _fastForwardHeld
                       ? Colors.amberAccent
                       : Colors.white,
                 ),
@@ -1450,7 +1582,12 @@ class _EmulatorScreenState extends State<EmulatorScreen>
             onPressed: _openBranches,
           ),
           IconButton(
-            tooltip: 'Impostazioni Emulazione (Velocità / Frame Skip)',
+            tooltip: 'Schermo intero (F11)',
+            icon: const Icon(Icons.fullscreen),
+            onPressed: () => _toggleFullscreen(true),
+          ),
+          IconButton(
+            tooltip: 'Impostazioni Emulazione (FPS / Frame Skip)',
             icon: const Icon(Icons.tune),
             onPressed: _openEmulationSettings,
           ),
@@ -1474,7 +1611,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
               const Padding(
                 padding: EdgeInsets.only(bottom: 8),
                 child: Text(
-                  'Frecce = D-Pad • Z = A • X = B • A/S = L/R • Enter = Start • Backspace = Select • Spazio = 4x • Tab = MAX Turbo',
+                  'Frecce = D-Pad • Z = A • X = B • A/S = L/R • Enter = Start • Backspace = Select • Spazio = 240 FPS • Tab = MAX • F11 = Fullscreen',
                   style: TextStyle(fontSize: 11, color: Colors.white54),
                 ),
               ),
