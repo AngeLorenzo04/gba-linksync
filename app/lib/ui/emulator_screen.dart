@@ -346,9 +346,12 @@ class _EmulatorScreenState extends State<EmulatorScreen>
   Future<void> _saveLocalImmediately({String note = ''}) async {
     final emu = _emu;
     if (emu == null) return;
+    // Never overwrite local/cloud save with a completely blank (0x00/0xFF) Flash/SRAM buffer
+    final hash = emu.sramHash();
+    if (hash == 0) return;
     final sram = emu.cloneSram();
     if (sram == null || sram.isEmpty) return;
-    _lastSavedSramHash = emu.sramHash();
+    _lastSavedSramHash = hash;
     final branchKey = _rom.activeBranchId.isNotEmpty ? _rom.activeBranchId : _rom.activeBranchName;
     await widget.localStore.saveLocalSav(_rom.romSha256, branchKey, sram);
     // Fire-and-forget cloud sync so UI never freezes if offline
@@ -492,12 +495,19 @@ class _EmulatorScreenState extends State<EmulatorScreen>
     _syncInFlight = true;
 
     try {
+      final hash = emu.sramHash();
+      if (hash == 0) {
+        if (note == 'Salvataggio manuale') {
+          _showSyncToast('Salva prima dal menu interno del gioco (cartuccia vuota).');
+        }
+        return null;
+      }
       final sram = emu.cloneSram();
       if (sram == null || sram.isEmpty) {
         _showSyncToast('Salva prima dal menu interno del gioco (SRAM vuota).');
         return null;
       }
-      _lastSavedSramHash = emu.sramHash();
+      _lastSavedSramHash = hash;
       final png = await emu.capturePngScreenshotAsync();
       final deltaSec = DateTime.now().difference(_sessionStart).inSeconds;
       _sessionStart = DateTime.now();
@@ -584,7 +594,11 @@ class _EmulatorScreenState extends State<EmulatorScreen>
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     }
     if (switched != null) {
-      final sav = await widget.localStore.loadLocalSav(_rom.romSha256, switched.id);
+      final sav = await widget.localStore.loadLocalSav(
+        _rom.romSha256,
+        switched.id,
+        fallbackBranchName: switched.name,
+      );
       if (sav != null && _emu != null) {
         _emu!.restoreSram(sav);
         _emu!.reset();

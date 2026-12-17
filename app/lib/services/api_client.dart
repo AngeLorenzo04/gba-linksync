@@ -24,6 +24,13 @@ class EmailConfirmationRequiredException implements Exception {
   String toString() => message;
 }
 
+class BranchNotFoundException implements Exception {
+  final String branchId;
+  BranchNotFoundException(this.branchId);
+  @override
+  String toString() => 'BranchNotFoundException($branchId)';
+}
+
 class QrInitResponse {
   final String sessionId;
   final String challenge;
@@ -666,6 +673,23 @@ class ApiClient {
       final savKey = '${active.userId}/$shortRom/$blobId.sav';
       String shotKey = '';
 
+      // 0. Verify target branch exists BEFORE uploading blobs to Storage (avoids orphan files on server switch)
+      final branchCheck = await _sbAuthedRequest(
+        active,
+        (s) => _http
+            .get(
+              Uri.parse('$base/rest/v1/branches?id=eq.$branchId&select=id&limit=1'),
+              headers: _sbHeaders(s.accessToken, json: false),
+            )
+            .timeout(cloudTimeout),
+      );
+      if (branchCheck.statusCode == 200) {
+        final rows = jsonDecode(branchCheck.body) as List<dynamic>;
+        if (rows.isEmpty) {
+          throw BranchNotFoundException(branchId);
+        }
+      }
+
       // 1. Upload .sav blob to private Supabase Storage bucket "saves"
       final savUpload = await _sbAuthedRequest(
         active,
@@ -738,6 +762,9 @@ class ApiClient {
             .timeout(cloudTimeout),
       );
       if (rpcResp.statusCode != 200) {
+        if (rpcResp.body.toLowerCase().contains('branch not found')) {
+          throw BranchNotFoundException(branchId);
+        }
         throw Exception('Push salvataggio fallito (${rpcResp.statusCode}): ${rpcResp.body}');
       }
       final body = jsonDecode(rpcResp.body) as Map<String, dynamic>;
@@ -774,6 +801,9 @@ class ApiClient {
       throw RevisionConflictException(
         rawRemote != null ? SaveRevisionInfo.fromJson(rawRemote) : null,
       );
+    }
+    if (resp.statusCode == 404) {
+      throw BranchNotFoundException(branchId);
     }
     if (resp.statusCode != 201) {
       throw Exception('Push salvataggio fallito (${resp.statusCode}): ${resp.body}');

@@ -59,30 +59,52 @@ class SyncService {
     }
 
     var branchId = rom.activeBranchId;
-    final expectedHead = rom.branchHeadRevisions[branchId];
+    var branchName = rom.activeBranchName;
+    var expectedHead = rom.branchHeadRevisions[branchId];
+
+    Future<SaveRevisionInfo> doPush(String bId, String? expHead) => api.pushRevision(
+          session: session,
+          romSha256: rom.romSha256,
+          branchId: bId,
+          savBytes: savBytes,
+          screenshotPng: screenshotPng,
+          expectedHeadRevisionId: expHead,
+          playtimeDeltaSec: playtimeDeltaSec,
+          note: note,
+        );
 
     try {
       if (branchId.isEmpty) {
         final mainBranch = await ensureGameRegistered(session, rom);
         branchId = mainBranch.id;
+        branchName = mainBranch.name;
+        expectedHead = mainBranch.headRevisionId;
       }
 
-      final rev = await api.pushRevision(
-        session: session,
-        romSha256: rom.romSha256,
-        branchId: branchId,
-        savBytes: savBytes,
-        screenshotPng: screenshotPng,
-        expectedHeadRevisionId: expectedHead,
-        playtimeDeltaSec: playtimeDeltaSec,
-        note: note,
-      );
+      SaveRevisionInfo rev;
+      try {
+        rev = await doPush(branchId, expectedHead);
+      } on BranchNotFoundException {
+        // Branch ID belonged to a previous server/account: auto-migrate cleanly to current server's branch
+        final mainBranch = await ensureGameRegistered(session, rom);
+        branchId = mainBranch.id;
+        branchName = mainBranch.name;
+        expectedHead = mainBranch.headRevisionId;
+        await localStore.saveLocalSav(
+          rom.romSha256,
+          branchId,
+          savBytes,
+          screenshotPng: screenshotPng,
+          keepHistoryBackup: false,
+        );
+        rev = await doPush(branchId, expectedHead);
+      }
 
-      await _updateLocalBranchHead(rom.romSha256, branchId, rom.activeBranchName, rev.id);
+      await _updateLocalBranchHead(rom.romSha256, branchId, branchName, rev.id);
       return SyncOutcome(
         status: SyncOutcomeStatus.synced,
         revision: rev,
-        message: 'Sincronizzato sul ramo "${rom.activeBranchName}".',
+        message: 'Sincronizzato sul ramo "$branchName".',
       );
     } on RevisionConflictException catch (conflictErr) {
       final remoteHead = conflictErr.remoteHead;
@@ -195,6 +217,7 @@ class SyncService {
   Future<Uint8List?> pullBranchHead(AuthSession session, LocalRomEntry rom, BranchInfo branch) async {
     final headId = branch.headRevisionId;
     if (headId == null) {
+      await _updateLocalBranchHead(rom.romSha256, branch.id, branch.name, null);
       return localStore.loadLocalSav(rom.romSha256, branch.id, fallbackBranchName: branch.name);
     }
     final sav = await api.downloadSav(session, headId);
@@ -234,23 +257,45 @@ class SyncService {
       final matching = lib.where((r) => r.romSha256 == item.romSha256).toList();
       final rom = matching.isNotEmpty ? matching.first : null;
       var branchId = item.branchId;
-      final branchName = rom?.activeBranchName ?? 'main';
+      var branchName = rom?.activeBranchName ?? 'main';
+      var expectedHead = item.expectedHeadRevisionId;
 
       try {
         if (branchId.isEmpty && rom != null) {
           final mainBranch = await ensureGameRegistered(session, rom);
           branchId = mainBranch.id;
+          branchName = mainBranch.name;
+          expectedHead = mainBranch.headRevisionId;
         }
-        final rev = await api.pushRevision(
-          session: session,
-          romSha256: item.romSha256,
-          branchId: branchId,
-          savBytes: savBytes,
-          screenshotPng: pngBytes,
-          expectedHeadRevisionId: item.expectedHeadRevisionId,
-          playtimeDeltaSec: item.playtimeDeltaSec,
-          note: item.note.isEmpty ? 'Sync da sessione offline' : item.note,
-        );
+        SaveRevisionInfo rev;
+        try {
+          rev = await api.pushRevision(
+            session: session,
+            romSha256: item.romSha256,
+            branchId: branchId,
+            savBytes: savBytes,
+            screenshotPng: pngBytes,
+            expectedHeadRevisionId: expectedHead,
+            playtimeDeltaSec: item.playtimeDeltaSec,
+            note: item.note.isEmpty ? 'Sync da sessione offline' : item.note,
+          );
+        } on BranchNotFoundException {
+          if (rom == null) rethrow;
+          final mainBranch = await ensureGameRegistered(session, rom);
+          branchId = mainBranch.id;
+          branchName = mainBranch.name;
+          expectedHead = mainBranch.headRevisionId;
+          rev = await api.pushRevision(
+            session: session,
+            romSha256: item.romSha256,
+            branchId: branchId,
+            savBytes: savBytes,
+            screenshotPng: pngBytes,
+            expectedHeadRevisionId: expectedHead,
+            playtimeDeltaSec: item.playtimeDeltaSec,
+            note: item.note.isEmpty ? 'Sync migrato da salvataggio locale' : item.note,
+          );
+        }
         await localStore.saveLocalSav(
           item.romSha256,
           branchId,
@@ -318,7 +363,7 @@ class SyncService {
     String romSha256,
     String branchId,
     String branchName,
-    String revisionId,
+    String? revisionId,
   ) async {
     final lib = await localStore.loadLibrary();
     final idx = lib.indexWhere((e) => e.romSha256 == romSha256);
