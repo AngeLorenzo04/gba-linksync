@@ -5,12 +5,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:gba_linksync/config/supabase_config.dart';
+import 'package:gba_linksync/data/local_store.dart';
 import 'package:gba_linksync/emulator/gba_keys.dart';
 import 'package:gba_linksync/emulator/mgba_ffi.dart';
 import 'package:gba_linksync/models/models.dart';
+import 'package:gba_linksync/services/api_client.dart';
 import 'package:gba_linksync/services/controller_udp.dart';
+import 'package:gba_linksync/services/google_drive_service.dart';
+import 'package:gba_linksync/services/presence_service.dart';
 import 'package:gba_linksync/services/qr_protocol.dart';
+import 'package:gba_linksync/services/sync_service.dart';
 import 'package:gba_linksync/ui/conflict_dialog.dart';
+import 'package:gba_linksync/ui/welcome_screen.dart';
 
 void main() {
   group('GBA ROM Header Parser', () {
@@ -305,5 +311,58 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(chosen?.action, ConflictAction.forkNewBranch);
+  });
+
+  testWidgets('WelcomeScreen shows Accedi/Registrati when logged out and Entra nell Hub when logged in',
+      (tester) async {
+    final tmpDir = Directory.systemTemp.createTempSync('linksync_welcome_test_');
+    addTearDown(() => tmpDir.deleteSync(recursive: true));
+
+    final store = await tester.runAsync(() => LocalStore.open(overrideDir: tmpDir));
+    final api = ApiClient();
+    final sync = SyncService(api: api, localStore: store!);
+    final presence = PresenceService(api: api);
+    final drive = GoogleDriveRomService(localStore: store);
+
+    // 1. Logged out -> shows "Accedi / Registrati"
+    await tester.pumpWidget(MaterialApp(
+      home: WelcomeScreen(
+        localStore: store,
+        api: api,
+        syncService: sync,
+        presenceService: presence,
+        driveService: drive,
+      ),
+    ));
+    await tester.pump();
+    expect(find.text('Accedi / Registrati'), findsOneWidget);
+
+    // 2. Logged in -> shows "Entra nell'Hub Giochi"
+    const fakeSession = AuthSession(
+      serverUrl: SupabaseConfig.defaultUrl,
+      accessToken: 'tok',
+      refreshToken: 'ref',
+      userId: 'u1',
+      email: 'cyber@gmail.com',
+      deviceId: 'd1',
+      deviceName: 'PC',
+      platform: 'linux',
+    );
+    await tester.runAsync(() => store.saveSession(fakeSession));
+
+    await tester.pumpWidget(MaterialApp(
+      home: WelcomeScreen(
+        key: const ValueKey('logged_in'),
+        localStore: store,
+        api: api,
+        syncService: sync,
+        presenceService: presence,
+        driveService: drive,
+        initialSession: fakeSession,
+      ),
+    ));
+    await tester.pump();
+    expect(find.text("Entra nell'Hub Giochi"), findsOneWidget);
+    expect(find.text('cyber@gmail.com'), findsOneWidget);
   });
 }
