@@ -10,14 +10,10 @@ jobs:
   keepalive:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Supabase Auth & PostgREST endpoints
+      - name: Ping Supabase Auth health endpoint
         run: |
           auth_code=$(curl -sS -o /dev/null -w "%{http_code}" \
             -H "apikey: sb_publishable_Fh0ysIm9FTgM2IkIElU2iQ_Ay4M5u27" \
             "https://ahznymysioodtzfsffmm.supabase.co/auth/v1/health")
-          rest_code=$(curl -sS -o /dev/null -w "%{http_code}" \
-            -H "apikey: sb_publishable_Fh0ysIm9FTgM2IkIElU2iQ_Ay4M5u27" \
-            "https://ahznymysioodtzfsffmm.supabase.co/rest/v1/games?select=id&limit=1")
-          echo "Supabase Auth HTTP: $auth_code, REST HTTP: $rest_code"
+          echo "Supabase Auth HTTP: $auth_code"
           test "$auth_code" -eq 200
-          test "$rest_code" -eq 200

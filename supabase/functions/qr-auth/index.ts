@@ -61,6 +61,14 @@ Deno.serve(async (req: Request) => {
   await qrTable.delete().lt("expires_at", new Date(Date.now() - 60_000).toISOString());
 
   if (action === "init") {
+    // Anti-flood protection: cap concurrent pending QR auth sessions
+    const { count: pendingCount } = await qrTable
+      .select("id", { count: "exact", head: true })
+      .eq("status", "pending");
+    if ((pendingCount ?? 0) >= 500) {
+      return json({ error: "too many active qr sessions, retry shortly" }, 429);
+    }
+
     const deviceName = String(body.device_name ?? "Desktop").slice(0, 64);
     const platform = String(body.platform ?? "linux").slice(0, 16);
     const challenge = randomBase64Url(24);
