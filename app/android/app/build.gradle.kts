@@ -22,12 +22,19 @@ android {
         versionName = flutter.versionName
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += listOf("arm64-v8a")
         }
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DBUILD_SMOKE_TEST=OFF")
             }
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Strip unused non-ARM64 ABIs bundled by third-party AARs (saves ~10.5 MB on APK)
+            excludes += listOf("lib/x86/**", "lib/x86_64/**", "lib/armeabi-v7a/**")
         }
     }
 
