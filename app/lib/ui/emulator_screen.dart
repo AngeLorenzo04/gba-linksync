@@ -59,6 +59,7 @@ class _EmulatorScreenState extends State<EmulatorScreen>
   Duration _lastTick = Duration.zero;
   double _frameAccumulatorMs = 0;
   int _frameSkipCounter = 0;
+  bool _halfRate120HzToggle = false;
 
   // Emulation tuning parameters: targetFps 0 = MAX (Turbo uncapped)
   // Desktop defaults to 120 FPS (snappy high-FPS play); Android defaults to 60 FPS (battery friendly)
@@ -323,6 +324,18 @@ class _EmulatorScreenState extends State<EmulatorScreen>
       _frameAccumulatorMs = 0;
       framesRun = effectiveFps ~/ 60;
       emu.stepFrames(framesRun, renderLast: shouldRender);
+    } else if (dtMs >= 6.5 && dtMs <= 10.5 && (effectiveFps == 60 || effectiveFps == 120 || effectiveFps == 240)) {
+      // Exact integer VSync lock on 120Hz OLED displays (e.g. Pixel 9a):
+      // 60 FPS -> clean 1-on/1-off cadence; 120 FPS -> 1f/VSync; 240 FPS -> 2f/VSync!
+      _frameAccumulatorMs = 0;
+      if (effectiveFps == 60) {
+        _halfRate120HzToggle = !_halfRate120HzToggle;
+        if (!_halfRate120HzToggle) return;
+        framesRun = 1;
+      } else {
+        framesRun = effectiveFps ~/ 120;
+      }
+      emu.stepFrames(framesRun, renderLast: shouldRender);
     } else {
       final targetStepMs = 1000.0 / effectiveFps;
       _frameAccumulatorMs += dtMs.clamp(0.0, _gbaFrameMs * 2.5);
@@ -336,8 +349,12 @@ class _EmulatorScreenState extends State<EmulatorScreen>
     }
 
     if (shouldRender) {
-      if (useNativeTex && DesktopWindow.presentFramePointer(emu.videoBufferPointer)) {
-        // Zero-copy native OpenGL FlPixelBufferTexture presented in ~20µs with ZERO widget rebuilds!
+      final presentedNatively = useNativeTex &&
+          (Platform.isAndroid
+              ? emu.presentAndroidSurface()
+              : DesktopWindow.presentFramePointer(emu.videoBufferPointer));
+      if (presentedNatively) {
+        // Zero-copy native GPU Texture (Linux FlPixelBuffer / Windows PixelBuffer / Android SurfaceTexture)
       } else {
         _inFlightDecodes++;
         final buf = _useBufA ? _rgbaBufA : _rgbaBufB;
@@ -1217,30 +1234,10 @@ class _EmulatorScreenState extends State<EmulatorScreen>
     return Stack(
       fit: StackFit.expand,
       children: [
-        // 100% full-height centered GBA display (no side columns shrinking the image!)
+        // 100% full-height centered GBA display (zero-copy SurfaceTexture on Android!)
         Positioned.fill(
           child: Center(
-            child: AspectRatio(
-              aspectRatio: gbaWidth / gbaHeight,
-              child: RepaintBoundary(
-                child: Container(
-                  color: Colors.black,
-                  child: ValueListenableBuilder<ui.Image?>(
-                    valueListenable: _frameNotifier,
-                    builder: (_, image, _) {
-                      if (image == null) {
-                        return const Center(child: CircularProgressIndicator());
-                      }
-                      return RawImage(
-                        image: image,
-                        fit: BoxFit.fill,
-                        filterQuality: _smoothFilter ? FilterQuality.medium : FilterQuality.none,
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ),
+            child: _buildGameScreen(borderless: true),
           ),
         ),
         // Translucent ergonomic controls overlaid along left and right edges

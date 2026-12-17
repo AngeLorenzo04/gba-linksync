@@ -94,6 +94,9 @@ typedef _SetPausedDart = void Function(ffi.Pointer<_MgbaBridgeOpaque> ctx, int p
 typedef _GetMeasuredFpsX10Native = ffi.Uint32 Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
 typedef _GetMeasuredFpsX10Dart = int Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
 
+typedef _PresentAndroidSurfaceNative = ffi.Int32 Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
+typedef _PresentAndroidSurfaceDart = int Function(ffi.Pointer<_MgbaBridgeOpaque> ctx);
+
 typedef _CloneSramNative = ffi.Size Function(
   ffi.Pointer<_MgbaBridgeOpaque> ctx,
   ffi.Pointer<ffi.Pointer<ffi.Uint8>> outBuf,
@@ -137,6 +140,7 @@ class MgbaBridgeBindings {
   late final _SetTargetFpsDart _setTargetFps;
   late final _SetPausedDart _setPaused;
   late final _GetMeasuredFpsX10Dart _getMeasuredFpsX10;
+  late final _PresentAndroidSurfaceDart _presentAndroidSurface;
   late final _CloneSramDart _cloneSram;
   late final _RestoreSramDart _restoreSram;
   late final _FreeDart _nativeFree;
@@ -160,6 +164,10 @@ class MgbaBridgeBindings {
     _setPaused = _lib.lookupFunction<_SetPausedNative, _SetPausedDart>('mgba_bridge_set_paused', isLeaf: true);
     _getMeasuredFpsX10 = _lib.lookupFunction<_GetMeasuredFpsX10Native, _GetMeasuredFpsX10Dart>(
       'mgba_bridge_get_measured_fps_x10',
+      isLeaf: true,
+    );
+    _presentAndroidSurface = _lib.lookupFunction<_PresentAndroidSurfaceNative, _PresentAndroidSurfaceDart>(
+      'mgba_bridge_present_android_surface',
       isLeaf: true,
     );
     _cloneSram = _lib.lookupFunction<_CloneSramNative, _CloneSramDart>('mgba_bridge_clone_sram');
@@ -317,6 +325,13 @@ class MgbaEmulator {
     final ctx = _ctx;
     if (ctx == null || ctx == ffi.nullptr) return 0.0;
     return _bindings._getMeasuredFpsX10(ctx) / 10.0;
+  }
+
+  /// Presents the current 240x160 RGBA frame directly to Android's zero-copy SurfaceTexture ANativeWindow.
+  bool presentAndroidSurface() {
+    final ctx = _ctx;
+    if (ctx == null || ctx == ffi.nullptr) return false;
+    return _bindings._presentAndroidSurface(ctx) == 1;
   }
 
   /// Copies the current 240x160 RGBA8888 frame out of native memory (thread-safe).

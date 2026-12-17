@@ -6,9 +6,10 @@ import 'package:flutter/services.dart';
 typedef PresentFrameNative = ffi.Void Function(ffi.Pointer<ffi.Uint8> rgba);
 typedef _PresentFrameDart = void Function(ffi.Pointer<ffi.Uint8> rgba);
 
-/// Native desktop bridge for:
+/// Native platform bridge for:
 /// 1) True OS fullscreen on Linux GTK and Windows Win32.
-/// 2) Zero-copy persistent OpenGL FlPixelBufferTexture presentation on Linux Desktop.
+/// 2) Zero-copy persistent external GPU textures across Linux (FlPixelBufferTexture),
+///    Windows (FlutterDesktopPixelBufferTexture), and Android (SurfaceTexture / ANativeWindow).
 class DesktopWindow {
   static const MethodChannel _channel = MethodChannel('gba_linksync/window');
 
@@ -25,14 +26,16 @@ class DesktopWindow {
     }
   }
 
-  /// Returns the registered Flutter external texture ID on Linux desktop, or null if unavailable.
+  /// Returns the registered Flutter external texture ID on Linux, Windows, or Android, or null.
   static Future<int?> getVideoTextureId() async {
-    if (!Platform.isLinux) return null;
+    if (!Platform.isLinux && !Platform.isWindows && !Platform.isAndroid) return null;
     try {
       final id = await _channel.invokeMethod<int>('getVideoTextureId');
       if (id == null || id < 0) return null;
-      _ensurePresentFn();
-      if (_presentFn == null) return null;
+      if (Platform.isLinux || Platform.isWindows) {
+        _ensurePresentFn();
+        if (_presentFn == null) return null;
+      }
       return id;
     } catch (_) {
       return null;
@@ -40,9 +43,9 @@ class DesktopWindow {
   }
 
   /// Native C function pointer for gba_linksync_present_frame (passed directly to the
-  /// dedicated native mGBA emulation pthread for 0%-Dart-overhead presentation).
+  /// dedicated native mGBA emulation thread on Linux & Windows for 0%-Dart-overhead presentation).
   static ffi.Pointer<ffi.NativeFunction<PresentFrameNative>>? get presentFrameNativePointer {
-    if (!Platform.isLinux) return null;
+    if (!Platform.isLinux && !Platform.isWindows) return null;
     _ensurePresentFn();
     return _presentNativePtr;
   }
