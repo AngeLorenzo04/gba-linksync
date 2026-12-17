@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:gba_linksync/config/supabase_config.dart';
 import 'package:gba_linksync/emulator/gba_keys.dart';
 import 'package:gba_linksync/emulator/mgba_ffi.dart';
 import 'package:gba_linksync/models/models.dart';
@@ -137,6 +138,47 @@ void main() {
       expect(LinkSyncQrPayload.tryParse('not json'), isNull);
       expect(LinkSyncQrPayload.tryParse('{"t":"unknown"}'), isNull);
       expect(LinkSyncQrPayload.tryParse('{"t":"srv_cfg","srv":"ftp://bad"}'), isNull);
+    });
+  });
+
+  group('Supabase Cloud Configuration & PostgREST Mapping', () {
+    test('detects Supabase cloud URLs vs self-hosted LAN URLs', () {
+      expect(SupabaseConfig.isSupabaseUrl(SupabaseConfig.defaultUrl), isTrue);
+      expect(SupabaseConfig.isSupabaseUrl('https://demo.supabase.co/'), isTrue);
+      expect(SupabaseConfig.isSupabaseUrl('http://192.168.0.164:8080'), isFalse);
+      expect(SupabaseConfig.isSupabaseUrl('http://localhost:8080'), isFalse);
+      expect(SupabaseConfig.isSupabaseUrl(''), isFalse);
+    });
+
+    test('parses PostgREST save_revisions row with screenshot_blob_key', () {
+      final rev = SaveRevisionInfo.fromJson({
+        'id': 'rev-1',
+        'branch_id': 'branch-1',
+        'parent_revision_id': null,
+        'device_id': 'dev-1',
+        'sav_sha256': 'a' * 64,
+        'sav_size_bytes': 65536,
+        'screenshot_blob_key': 'uid/rom/shot.png',
+        'playtime_delta_sec': 45,
+        'note': 'Prima palestra',
+        'created_at': '2026-12-17T10:00:00Z',
+      });
+      expect(rev.hasScreenshot, isTrue);
+      expect(rev.savSizeBytes, 65536);
+
+      final revNoShot = SaveRevisionInfo.fromJson({
+        'id': 'rev-2',
+        'branch_id': 'branch-1',
+        'parent_revision_id': 'rev-1',
+        'device_id': 'dev-1',
+        'sav_sha256': 'b' * 64,
+        'sav_size_bytes': 32768,
+        'screenshot_blob_key': '',
+        'playtime_delta_sec': 10,
+        'note': '',
+        'created_at': '2026-12-17T10:05:00Z',
+      });
+      expect(revNoShot.hasScreenshot, isFalse);
     });
   });
 

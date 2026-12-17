@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../config/supabase_config.dart';
 import '../data/local_store.dart';
 import '../emulator/gba_keys.dart';
 import '../models/models.dart';
@@ -55,6 +56,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final lib = await widget.localStore.loadLibrary();
     final pending = await widget.localStore.loadPendingQueue();
     if (session != null) {
+      widget.api.rememberSession(session);
       widget.presenceService.connect(session);
       _presenceSub = widget.presenceService.activeSessionsStream.listen((list) {
         if (mounted) setState(() => _remoteActive = list);
@@ -171,13 +173,77 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _openAuth() async {
+    final current = _session;
+    if (current != null) {
+      final isCloud = SupabaseConfig.isSupabaseUrl(current.serverUrl);
+      final action = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.verified_user_outlined, color: Colors.tealAccent),
+              SizedBox(width: 8),
+              Text('Account Sync'),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Email: ${current.email}', style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Text(
+                isCloud
+                    ? 'Modalità: Cloud Globale (Supabase)\nSincronizza da qualsiasi rete (Wi-Fi / 4G / 5G).'
+                    : 'Modalità: Self-hosted LAN\nServer: ${current.serverUrl}',
+                style: const TextStyle(fontSize: 13, color: Colors.white70),
+              ),
+            ],
+          ),
+          actions: [
+            if (Platform.isLinux || Platform.isWindows)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, 'lan_qr'),
+                child: const Text('QR Server LAN'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'logout'),
+              child: const Text('Disconnetti', style: TextStyle(color: Colors.redAccent)),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'switch'),
+              child: const Text('Cambia account'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || action == null) return;
+      if (action == 'lan_qr') {
+        await _showServerConfigQrOnDesktop();
+        return;
+      }
+      if (action == 'logout') {
+        widget.presenceService.disconnect();
+        await widget.localStore.clearSession();
+        if (mounted) {
+          setState(() {
+            _session = null;
+            _remoteActive = [];
+          });
+        }
+        return;
+      }
+    }
+
     await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => AuthScreen(
           api: widget.api,
+          initialServerUrl: _session?.serverUrl ?? SupabaseConfig.defaultUrl,
           onAuthenticated: (session) async {
             await widget.localStore.saveSession(session);
+            widget.api.rememberSession(session);
             widget.presenceService.connect(session);
             _presenceSub?.cancel();
             _presenceSub = widget.presenceService.activeSessionsStream.listen((list) {
@@ -382,7 +448,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       appBar: AppBar(
         title: const Text('GBA LinkSync'),
         actions: [
-          if (Platform.isLinux || Platform.isWindows)
+          if ((Platform.isLinux || Platform.isWindows) &&
+              _session != null &&
+              !SupabaseConfig.isSupabaseUrl(_session!.serverUrl))
             IconButton(
               tooltip: 'Mostra QR indirizzo Server LAN per il telefono',
               icon: const Icon(Icons.qr_code_2),

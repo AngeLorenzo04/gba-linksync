@@ -8,6 +8,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../config/supabase_config.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/qr_protocol.dart';
@@ -21,7 +22,7 @@ class AuthScreen extends StatefulWidget {
   const AuthScreen({
     super.key,
     required this.api,
-    this.initialServerUrl = 'http://localhost:8080',
+    this.initialServerUrl = SupabaseConfig.defaultUrl,
     required this.onAuthenticated,
   });
 
@@ -35,13 +36,16 @@ class _AuthScreenState extends State<AuthScreen> {
   final _passCtrl = TextEditingController();
   bool _isRegister = false;
   bool _loading = false;
+  bool _showAdvancedServer = false;
   String? _error;
+  String? _infoMessage;
 
-  // QR login state (used on Linux Desktop)
+  // QR login state (used on Linux/Windows Desktop)
   QrInitResponse? _qrInit;
   String? _qrEncodedPayload;
   WebSocketChannel? _qrWs;
   StreamSubscription<dynamic>? _qrSub;
+  Timer? _qrPollTimer;
   Timer? _countdownTimer;
   int _remainingSeconds = 0;
 
@@ -49,6 +53,7 @@ class _AuthScreenState extends State<AuthScreen> {
   void initState() {
     super.initState();
     _serverCtrl = TextEditingController(text: widget.initialServerUrl);
+    _showAdvancedServer = !SupabaseConfig.isSupabaseUrl(widget.initialServerUrl);
   }
 
   @override
@@ -60,13 +65,16 @@ class _AuthScreenState extends State<AuthScreen> {
     super.dispose();
   }
 
-  String get _platform => Platform.isAndroid ? 'android' : (Platform.isLinux ? 'linux' : 'other');
+  String get _platform => Platform.isAndroid
+      ? 'android'
+      : (Platform.isWindows ? 'windows' : (Platform.isLinux ? 'linux' : 'other'));
   String get _deviceName => Platform.isAndroid ? 'Android Phone' : Platform.localHostname;
 
   Future<void> _submitCredentials() async {
     setState(() {
       _loading = true;
       _error = null;
+      _infoMessage = null;
     });
     try {
       final server = _serverCtrl.text.trim();
@@ -86,8 +94,15 @@ class _AuthScreenState extends State<AuthScreen> {
               platform: _platform,
             );
       if (mounted) widget.onAuthenticated(session);
+    } on EmailConfirmationRequiredException catch (info) {
+      if (mounted) {
+        setState(() {
+          _infoMessage = info.message;
+          _isRegister = false;
+        });
+      }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -120,27 +135,48 @@ class _AuthScreenState extends State<AuthScreen> {
         expiresAt: init.expiresAt,
       );
 
-      final ws = widget.api.connectQrWaiter(server, init.sessionId);
-      _qrWs = ws;
-      _qrSub = ws.stream.listen(
-        (raw) {
-          if (raw is! String) return;
-          final msg = jsonDecode(raw) as Map<String, dynamic>;
-          if (msg['type'] == 'qr_approved') {
-            final session = AuthSession.fromApiResponse(server, msg);
-            _cancelQr();
-            if (mounted) widget.onAuthenticated(session);
-          } else if (msg['type'] == 'qr_expired') {
-            _cancelQr();
-            if (mounted) {
-              setState(() => _error = 'QR Code scaduto. Premi "Rigenera QR" per crearne uno nuovo.');
+      if (SupabaseConfig.isSupabaseUrl(server)) {
+        _qrPollTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) async {
+          if (!mounted || _qrInit == null) return;
+          try {
+            final res = await widget.api.pollQrAuth(
+              serverUrl: server,
+              sessionId: init.sessionId,
+              challenge: init.challenge,
+            );
+            if (!mounted) return;
+            if (res.status == 'approved' && res.session != null) {
+              _cancelQr();
+              widget.onAuthenticated(res.session!);
+            } else if (res.status == 'expired') {
+              _cancelQr();
+              setState(() => _error = 'QR Code scaduto. Premi "Rigenera" per crearne uno nuovo.');
             }
-          }
-        },
-        onError: (e) {
-          if (mounted) setState(() => _error = 'Errore connessione QR: $e');
-        },
-      );
+          } catch (_) {}
+        });
+      } else {
+        final ws = widget.api.connectQrWaiter(server, init.sessionId);
+        _qrWs = ws;
+        _qrSub = ws.stream.listen(
+          (raw) {
+            if (raw is! String) return;
+            final msg = jsonDecode(raw) as Map<String, dynamic>;
+            if (msg['type'] == 'qr_approved') {
+              final session = AuthSession.fromApiResponse(server, msg);
+              _cancelQr();
+              if (mounted) widget.onAuthenticated(session);
+            } else if (msg['type'] == 'qr_expired') {
+              _cancelQr();
+              if (mounted) {
+                setState(() => _error = 'QR Code scaduto. Premi "Rigenera" per crearne uno nuovo.');
+              }
+            }
+          },
+          onError: (e) {
+            if (mounted) setState(() => _error = 'Errore connessione QR: $e');
+          },
+        );
+      }
 
       _remainingSeconds = init.expiresAt.difference(DateTime.now().toUtc()).inSeconds.clamp(0, 120);
       _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -173,6 +209,8 @@ class _AuthScreenState extends State<AuthScreen> {
   void _cancelQr() {
     _countdownTimer?.cancel();
     _countdownTimer = null;
+    _qrPollTimer?.cancel();
+    _qrPollTimer = null;
     _qrSub?.cancel();
     _qrSub = null;
     _qrWs?.sink.close();
@@ -213,29 +251,85 @@ class _AuthScreenState extends State<AuthScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _serverCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'URL Server di Sync',
-                          hintText: 'http://192.168.0.231:8080',
-                          prefixIcon: Icon(Icons.dns_outlined),
-                          border: OutlineInputBorder(),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: SupabaseConfig.isSupabaseUrl(_serverCtrl.text)
+                        ? Colors.tealAccent.withValues(alpha: 0.12)
+                        : Colors.amberAccent.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: SupabaseConfig.isSupabaseUrl(_serverCtrl.text)
+                          ? Colors.tealAccent.withValues(alpha: 0.35)
+                          : Colors.amberAccent.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        SupabaseConfig.isSupabaseUrl(_serverCtrl.text)
+                            ? Icons.cloud_done_outlined
+                            : Icons.dns_outlined,
+                        color: SupabaseConfig.isSupabaseUrl(_serverCtrl.text)
+                            ? Colors.tealAccent
+                            : Colors.amberAccent,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          SupabaseConfig.isSupabaseUrl(_serverCtrl.text)
+                              ? 'Cloud Globale attivo — sincronizza da qualsiasi Wi-Fi o 4G/5G'
+                              : 'Server self-hosted: ${_serverCtrl.text.trim()}',
+                          style: const TextStyle(fontSize: 12),
                         ),
                       ),
-                    ),
-                    if (Platform.isAndroid) ...[
-                      const SizedBox(width: 8),
-                      IconButton.filledTonal(
-                        tooltip: 'Inquadra QR Server LAN dal PC',
-                        icon: const Icon(Icons.qr_code_scanner),
-                        onPressed: _scanServerConfigOnMobile,
+                      TextButton(
+                        onPressed: () => setState(() => _showAdvancedServer = !_showAdvancedServer),
+                        child: Text(
+                          _showAdvancedServer ? 'Nascondi' : 'Server',
+                          style: const TextStyle(fontSize: 12),
+                        ),
                       ),
                     ],
-                  ],
+                  ),
                 ),
+                if (_showAdvancedServer) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _serverCtrl,
+                          onChanged: (_) => setState(() {}),
+                          decoration: InputDecoration(
+                            labelText: 'URL Server di Sync',
+                            hintText: SupabaseConfig.defaultUrl,
+                            prefixIcon: const Icon(Icons.dns_outlined),
+                            border: const OutlineInputBorder(),
+                            suffixIcon: !SupabaseConfig.isSupabaseUrl(_serverCtrl.text)
+                                ? IconButton(
+                                    tooltip: 'Ripristina Cloud Globale (Supabase)',
+                                    icon: const Icon(Icons.cloud_outlined),
+                                    onPressed: () => setState(
+                                      () => _serverCtrl.text = SupabaseConfig.defaultUrl,
+                                    ),
+                                  )
+                                : null,
+                          ),
+                        ),
+                      ),
+                      if (Platform.isAndroid) ...[
+                        const SizedBox(width: 8),
+                        IconButton.filledTonal(
+                          tooltip: 'Inquadra QR Server LAN dal PC',
+                          icon: const Icon(Icons.qr_code_scanner),
+                          onPressed: _scanServerConfigOnMobile,
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 16),
                 if (_qrInit != null && _qrEncodedPayload != null) ...[
                   Card(
@@ -345,6 +439,18 @@ class _AuthScreenState extends State<AuthScreen> {
                     label: const Text('Collega subito con QR Code dal telefono'),
                   ),
                 ],
+                if (_infoMessage != null) ...[
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.teal.withValues(alpha: 0.2),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.tealAccent.withValues(alpha: 0.5)),
+                    ),
+                    child: Text(_infoMessage!, style: const TextStyle(color: Colors.tealAccent)),
+                  ),
+                ],
                 if (_error != null) ...[
                   const SizedBox(height: 16),
                   Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
@@ -405,7 +511,10 @@ class _QrApproveScannerScreenState extends State<QrApproveScannerScreen> with Wi
       detectionSpeed: DetectionSpeed.noDuplicates,
       autoStart: true,
     );
-    final defaultIp = _extractHost(widget.session?.serverUrl) ?? '192.168.0.231';
+    final url = widget.session?.serverUrl;
+    final defaultIp = (url != null && !SupabaseConfig.isSupabaseUrl(url))
+        ? (_extractHost(url) ?? '192.168.1.10')
+        : '192.168.1.10';
     _ipCtrl = TextEditingController(text: defaultIp);
   }
 

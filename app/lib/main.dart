@@ -9,9 +9,9 @@ import 'ui/library_screen.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final localStore = await LocalStore.open();
-  final api = ApiClient();
+  final api = ApiClient(onSessionRefreshed: localStore.saveSession);
   final syncService = SyncService(api: api, localStore: localStore);
-  final presenceService = PresenceService();
+  final presenceService = PresenceService(api: api);
 
   runApp(GbaLinkSyncApp(
     localStore: localStore,

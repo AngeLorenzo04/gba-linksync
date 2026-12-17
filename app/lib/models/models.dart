@@ -21,6 +21,25 @@ class AuthSession {
     required this.platform,
   });
 
+  AuthSession copyWith({
+    String? serverUrl,
+    String? accessToken,
+    String? refreshToken,
+    String? deviceId,
+    String? deviceName,
+    String? platform,
+  }) =>
+      AuthSession(
+        serverUrl: serverUrl ?? this.serverUrl,
+        accessToken: accessToken ?? this.accessToken,
+        refreshToken: refreshToken ?? this.refreshToken,
+        userId: userId,
+        email: email,
+        deviceId: deviceId ?? this.deviceId,
+        deviceName: deviceName ?? this.deviceName,
+        platform: platform ?? this.platform,
+      );
+
   Map<String, dynamic> toJson() => {
         'server_url': serverUrl,
         'access_token': accessToken,
@@ -173,7 +192,8 @@ class SaveRevisionInfo {
         deviceId: json['device_id'] as String?,
         savSha256: json['sav_sha256'] as String,
         savSizeBytes: (json['sav_size_bytes'] as num).toInt(),
-        hasScreenshot: (json['has_screenshot'] as bool?) ?? false,
+        hasScreenshot: (json['has_screenshot'] as bool?) ??
+            ((json['screenshot_blob_key'] as String?)?.isNotEmpty ?? false),
         playtimeDeltaSec: (json['playtime_delta_sec'] as num?)?.toInt() ?? 0,
         note: (json['note'] as String?) ?? '',
         createdAt: DateTime.parse(json['created_at'] as String),

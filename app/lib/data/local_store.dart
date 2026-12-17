@@ -41,6 +41,8 @@ class LocalStore {
     }
   }
 
+  Future<void> clearSession() => saveSession(null);
+
   Future<void> saveSession(AuthSession? session) async {
     if (session == null) {
       if (await _sessionFile.exists()) await _sessionFile.delete();
