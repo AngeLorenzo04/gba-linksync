@@ -1,0 +1,23 @@
+name: Supabase Free-Tier Keepalive
+
+on:
+  schedule:
+    # Ping every 3 days at 09:15 UTC so Supabase Free Tier never auto-pauses after 7 days of inactivity
+    - cron: '15 9 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase Auth & PostgREST endpoints
+        run: |
+          auth_code=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -H "apikey: sb_publishable_Fh0ysIm9FTgM2IkIElU2iQ_Ay4M5u27" \
+            "https://ahznymysioodtzfsffmm.supabase.co/auth/v1/health")
+          rest_code=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -H "apikey: sb_publishable_Fh0ysIm9FTgM2IkIElU2iQ_Ay4M5u27" \
+            "https://ahznymysioodtzfsffmm.supabase.co/rest/v1/games?select=id&limit=1")
+          echo "Supabase Auth HTTP: $auth_code, REST HTTP: $rest_code"
+          test "$auth_code" -eq 200
+          test "$rest_code" -eq 200
