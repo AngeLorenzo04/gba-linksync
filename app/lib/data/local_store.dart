@@ -22,9 +22,12 @@ class LocalStore {
   }
 
   File get _sessionFile => File(p.join(rootDir.path, 'session.json'));
+  File get _driveSessionFile => File(p.join(rootDir.path, 'gdrive_session.json'));
   File get _libraryFile => File(p.join(rootDir.path, 'library.json'));
   File get _queueFile => File(p.join(rootDir.path, 'pending_queue.json'));
   File get _prefsFile => File(p.join(rootDir.path, 'prefs.json'));
+
+  File romFileFor(String romSha256) => File(p.join(rootDir.path, 'roms', '$romSha256.gba'));
 
   File savFileFor(String romSha256, String branchKey) =>
       File(p.join(rootDir.path, 'saves', romSha256, '$branchKey.sav'));
@@ -55,6 +58,27 @@ class LocalStore {
   Future<void> savePrefs(Map<String, dynamic> prefs) async {
     final encoded = jsonEncode(prefs);
     await writeBytesAtomically(_prefsFile, Uint8List.fromList(utf8.encode(encoded)));
+  }
+
+  Future<GoogleDriveSession?> loadDriveSession() async {
+    if (!await _driveSessionFile.exists()) return null;
+    try {
+      final raw = jsonDecode(await _driveSessionFile.readAsString()) as Map<String, dynamic>;
+      final s = GoogleDriveSession.fromJson(raw);
+      if (s.refreshToken.isEmpty && s.accessToken.isEmpty) return null;
+      return s;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveDriveSession(GoogleDriveSession? session) async {
+    if (session == null) {
+      if (await _driveSessionFile.exists()) await _driveSessionFile.delete();
+      return;
+    }
+    final bytes = Uint8List.fromList(utf8.encode(jsonEncode(session.toJson())));
+    await writeBytesAtomically(_driveSessionFile, bytes);
   }
 
   Future<void> clearSession() => saveSession(null);
@@ -153,7 +177,19 @@ class LocalStore {
 
   Future<Uint8List?> loadLocalScreenshot(String romSha256, String branchKey) async {
     final f = screenshotFileFor(romSha256, branchKey);
-    if (!await f.exists()) return null;
-    return f.readAsBytes();
+    if (await f.exists()) {
+      return f.readAsBytes();
+    }
+    // Fall back to any saved screenshot for this ROM so library cards always show cover art
+    final dir = Directory(p.join(rootDir.path, 'saves', romSha256));
+    if (!await dir.exists()) return null;
+    final pngs = dir
+        .listSync()
+        .whereType<File>()
+        .where((e) => e.path.endsWith('.png'))
+        .toList();
+    if (pngs.isEmpty) return null;
+    pngs.sort((a, b) => b.statSync().modified.compareTo(a.statSync().modified));
+    return pngs.first.readAsBytes();
   }
 }

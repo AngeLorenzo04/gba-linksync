@@ -180,6 +180,32 @@ void main() {
       });
       expect(revNoShot.hasScreenshot, isFalse);
     });
+
+    test('round-trips GoogleDriveSession and formats CloudRomEntry size', () {
+      final session = GoogleDriveSession(
+        accessToken: 'ya29.test',
+        refreshToken: '1//refresh',
+        expiresAt: DateTime.now().toUtc().add(const Duration(hours: 1)),
+        email: 'player@gmail.com',
+        displayName: 'Player',
+      );
+      final restored = GoogleDriveSession.fromJson(session.toJson());
+      expect(restored.email, 'player@gmail.com');
+      expect(restored.refreshToken, '1//refresh');
+      expect(restored.isExpiredOrNear, isFalse);
+
+      final cloud = CloudRomEntry(
+        fileId: 'drive-id-1',
+        romSha256: 'c' * 64,
+        title: 'POKEMON EMER',
+        gameCode: 'AGB-BPEI',
+        compressedBytes: 7 * 1024 * 1024,
+        originalBytes: 16 * 1024 * 1024,
+        sourcePlatform: 'linux',
+        modifiedTime: DateTime.now().toUtc(),
+      );
+      expect(cloud.compressedSizeLabel, '7.0 MB');
+    });
   });
 
   group('mGBA FFI Live Integration (Linux build)', () {

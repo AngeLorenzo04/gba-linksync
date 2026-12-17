@@ -321,3 +321,82 @@ class HandoffReadyEvent {
     required this.branchId,
   });
 }
+
+class GoogleDriveSession {
+  final String accessToken;
+  final String refreshToken;
+  final DateTime expiresAt;
+  final String email;
+  final String displayName;
+
+  const GoogleDriveSession({
+    required this.accessToken,
+    required this.refreshToken,
+    required this.expiresAt,
+    required this.email,
+    required this.displayName,
+  });
+
+  bool get isExpiredOrNear =>
+      DateTime.now().toUtc().isAfter(expiresAt.subtract(const Duration(minutes: 2)));
+
+  GoogleDriveSession copyWith({
+    String? accessToken,
+    String? refreshToken,
+    DateTime? expiresAt,
+    String? email,
+    String? displayName,
+  }) =>
+      GoogleDriveSession(
+        accessToken: accessToken ?? this.accessToken,
+        refreshToken: refreshToken ?? this.refreshToken,
+        expiresAt: expiresAt ?? this.expiresAt,
+        email: email ?? this.email,
+        displayName: displayName ?? this.displayName,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'access_token': accessToken,
+        'refresh_token': refreshToken,
+        'expires_at': expiresAt.toUtc().toIso8601String(),
+        'email': email,
+        'display_name': displayName,
+      };
+
+  factory GoogleDriveSession.fromJson(Map<String, dynamic> json) => GoogleDriveSession(
+        accessToken: (json['access_token'] as String?) ?? '',
+        refreshToken: (json['refresh_token'] as String?) ?? '',
+        expiresAt: DateTime.tryParse((json['expires_at'] as String?) ?? '') ??
+            DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        email: (json['email'] as String?) ?? '',
+        displayName: (json['display_name'] as String?) ?? '',
+      );
+}
+
+class CloudRomEntry {
+  final String fileId;
+  final String romSha256;
+  final String title;
+  final String gameCode;
+  final int compressedBytes;
+  final int originalBytes;
+  final String sourcePlatform;
+  final DateTime modifiedTime;
+
+  const CloudRomEntry({
+    required this.fileId,
+    required this.romSha256,
+    required this.title,
+    required this.gameCode,
+    required this.compressedBytes,
+    required this.originalBytes,
+    required this.sourcePlatform,
+    required this.modifiedTime,
+  });
+
+  String get compressedSizeLabel {
+    final mb = compressedBytes / (1024 * 1024);
+    if (mb >= 1.0) return '${mb.toStringAsFixed(1)} MB';
+    return '${(compressedBytes / 1024).toStringAsFixed(0)} KB';
+  }
+}
