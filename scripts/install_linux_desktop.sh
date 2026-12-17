@@ -9,8 +9,8 @@ APPS_DIR="$HOME/.local/share/applications"
 ICONS_256_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
 ICONS_512_DIR="$HOME/.local/share/icons/hicolor/512x512/apps"
 
-if [ ! -x "$BUNDLE_SRC/gba_linksync" ]; then
-  echo "==> Release bundle not found, building Linux release first..."
+if [ "${1:-}" != "--skip-build" ]; then
+  echo "==> Building fresh Linux release..."
   (cd "$ROOT_DIR/app" && flutter build linux --release)
 fi
 
