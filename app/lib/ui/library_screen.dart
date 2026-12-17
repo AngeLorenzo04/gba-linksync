@@ -463,9 +463,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 onPressed: () => Navigator.pop(ctx, 'lan_qr'),
                 child: const Text('QR Server LAN'),
               ),
+            if (isCloud)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, 'delete_account'),
+                child: const Text('Elimina account e dati', style: TextStyle(color: Colors.redAccent)),
+              ),
             TextButton(
               onPressed: () => Navigator.pop(ctx, 'logout'),
-              child: const Text('Disconnetti', style: TextStyle(color: Colors.redAccent)),
+              child: const Text('Disconnetti'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, 'switch'),
@@ -477,6 +482,55 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (!mounted || action == null) return;
       if (action == 'lan_qr') {
         await _showServerConfigQrOnDesktop();
+        return;
+      }
+      if (action == 'delete_account') {
+        final confirm = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.warning_amber_rounded, color: Colors.redAccent),
+                SizedBox(width: 8),
+                Text('Eliminare definitivamente l\'account?'),
+              ],
+            ),
+            content: Text(
+              'Questa operazione rimuove per sempre l\'account "${current.email}" '
+              'e TUTTI i salvataggi, branch e screenshot dal cloud Supabase.\n\n'
+              'I file locali su questo dispositivo e le ROM sul tuo Google Drive non verranno toccati.',
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annulla')),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Elimina per sempre'),
+              ),
+            ],
+          ),
+        );
+        if (confirm != true || !mounted) return;
+        try {
+          await widget.api.deleteAccount(current);
+          widget.presenceService.disconnect();
+          await widget.localStore.clearSession();
+          if (mounted) {
+            setState(() {
+              _session = null;
+              _remoteActive = [];
+            });
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Account e dati cloud eliminati definitivamente.')),
+            );
+          }
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Errore eliminazione account: ${e.toString().replaceFirst("Exception: ", "")}')),
+            );
+          }
+        }
         return;
       }
       if (action == 'logout') {

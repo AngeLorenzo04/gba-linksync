@@ -977,6 +977,27 @@ class ApiClient {
     );
   }
 
+  /// Permanently deletes the user's cloud account, DB rows, and Storage blobs (Supabase Cloud mode).
+  Future<void> deleteAccount(AuthSession session) async {
+    final base = _clean(session.serverUrl);
+    if (!isSupabase(base)) {
+      throw Exception('L\'eliminazione account automatica è supportata sulla modalità Cloud (Supabase).');
+    }
+    final resp = await _sbAuthedRequest(
+      session,
+      (active) => _http
+          .post(
+            Uri.parse('$base/functions/v1/delete-account'),
+            headers: _sbHeaders(active.accessToken),
+            body: '{}',
+          )
+          .timeout(const Duration(seconds: 20)),
+    );
+    if (resp.statusCode != 200) {
+      throw Exception('Eliminazione account fallita: ${_extractErrorMessage(resp.body, resp.statusCode)}');
+    }
+  }
+
   static String _toWsBase(String httpBase) {
     if (httpBase.startsWith('https://')) {
       return 'wss://${httpBase.substring(8)}';
