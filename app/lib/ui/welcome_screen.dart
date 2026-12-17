@@ -1,5 +1,3 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 
 import '../config/supabase_config.dart';
@@ -43,7 +41,6 @@ class WelcomeScreen extends StatefulWidget {
 class _WelcomeScreenState extends State<WelcomeScreen> with TickerProviderStateMixin {
   late final AnimationController _gridCtrl;
   late final AnimationController _pulseCtrl;
-  late final List<_NeonParticle> _particles;
 
   AuthSession? _session;
   GoogleDriveSession? _driveSession;
@@ -61,20 +58,6 @@ class _WelcomeScreenState extends State<WelcomeScreen> with TickerProviderStateM
       vsync: this,
       duration: const Duration(milliseconds: 2400),
     )..repeat(reverse: true);
-
-    final rng = Random(42);
-    _particles = List.generate(
-      28,
-      (_) => _NeonParticle(
-        x: rng.nextDouble(),
-        y: rng.nextDouble(),
-        speed: 0.04 + rng.nextDouble() * 0.08,
-        radius: 1.4 + rng.nextDouble() * 2.8,
-        color: rng.nextDouble() < 0.55
-            ? AppColors.accent
-            : (rng.nextDouble() < 0.6 ? AppColors.pinkHighlight : AppColors.cyanTurbo),
-      ),
-    );
 
     _session = widget.initialSession;
     _driveSession = widget.initialDriveSession;
@@ -186,14 +169,15 @@ class _WelcomeScreenState extends State<WelcomeScreen> with TickerProviderStateM
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 1. Animated Cyberpunk Synthwave Grid + Neon Particles + Scanlines
-          AnimatedBuilder(
-            animation: _gridCtrl,
-            builder: (_, _) => CustomPaint(
-              painter: _CyberpunkBackdropPainter(
-                progress: _gridCtrl.value,
-                pulse: _pulseCtrl.value,
-                particles: _particles,
+          // 1. Animated Cyberpunk Synthwave Grid (isolated in RepaintBoundary, zero scanline overhead)
+          RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: _gridCtrl,
+              builder: (_, _) => CustomPaint(
+                painter: _CyberpunkBackdropPainter(
+                  progress: _gridCtrl.value,
+                  pulse: _pulseCtrl.value,
+                ),
               ),
             ),
           ),
@@ -204,65 +188,55 @@ class _WelcomeScreenState extends State<WelcomeScreen> with TickerProviderStateM
                 padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 480),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 34),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF130D24).withValues(alpha: 0.84),
-                      borderRadius: BorderRadius.circular(28),
-                      border: Border.all(
-                        color: AppColors.accent.withValues(alpha: 0.32),
-                        width: 1.4,
+                  child: RepaintBoundary(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 34),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF130D24).withValues(alpha: 0.90),
+                        borderRadius: BorderRadius.circular(28),
+                        border: Border.all(
+                          color: AppColors.accent.withValues(alpha: 0.38),
+                          width: 1.5,
+                        ),
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppColors.primary.withValues(alpha: 0.28),
-                          blurRadius: 48,
-                          spreadRadius: 2,
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // Pulsing Neon Console Emblem
-                        AnimatedBuilder(
-                          animation: _pulseCtrl,
-                          builder: (_, child) {
-                            final glow = 16.0 + 18.0 * _pulseCtrl.value;
-                            return Container(
-                              width: 84,
-                              height: 84,
-                              decoration: BoxDecoration(
-                                gradient: const LinearGradient(
-                                  colors: [
-                                    AppColors.primary,
-                                    AppColors.pinkHighlight,
-                                  ],
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // Crisp Pulsing Neon Console Emblem (zero GPU blur cache churn)
+                          AnimatedBuilder(
+                            animation: _pulseCtrl,
+                            builder: (_, child) {
+                              final t = _pulseCtrl.value;
+                              return Transform.scale(
+                                scale: 1.0 + 0.035 * t,
+                                child: Container(
+                                  width: 84,
+                                  height: 84,
+                                  decoration: BoxDecoration(
+                                    gradient: const LinearGradient(
+                                      colors: [
+                                        AppColors.primary,
+                                        AppColors.pinkHighlight,
+                                      ],
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                    ),
+                                    borderRadius: BorderRadius.circular(24),
+                                    border: Border.all(
+                                      color: Colors.white.withValues(alpha: 0.22 + 0.28 * t),
+                                      width: 2.0,
+                                    ),
+                                  ),
+                                  child: child,
                                 ),
-                                borderRadius: BorderRadius.circular(24),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: AppColors.primary.withValues(alpha: 0.55),
-                                    blurRadius: glow,
-                                    spreadRadius: 1,
-                                  ),
-                                  BoxShadow(
-                                    color: AppColors.pinkHighlight.withValues(alpha: 0.3),
-                                    blurRadius: glow * 0.7,
-                                  ),
-                                ],
-                              ),
-                              child: child,
-                            );
-                          },
-                          child: const Icon(
-                            Icons.sports_esports_rounded,
-                            size: 46,
-                            color: Colors.white,
+                              );
+                            },
+                            child: const Icon(
+                              Icons.sports_esports_rounded,
+                              size: 46,
+                              color: Colors.white,
+                            ),
                           ),
-                        ),
                         const SizedBox(height: 22),
                         // Gradient Title
                         ShaderMask(
@@ -374,7 +348,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> with TickerProviderStateM
                             ),
                           ),
                         ],
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -406,13 +381,7 @@ class _CyberpunkCtaButton extends StatelessWidget {
           colors: [AppColors.primary, Color(0xFFA855F7), AppColors.pinkHighlight],
         ),
         borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.primary.withValues(alpha: 0.45),
-            blurRadius: 20,
-            offset: const Offset(0, 6),
-          ),
-        ],
+        border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
       ),
       child: Material(
         color: Colors.transparent,
@@ -444,31 +413,13 @@ class _CyberpunkCtaButton extends StatelessWidget {
   }
 }
 
-class _NeonParticle {
-  final double x;
-  final double y;
-  final double speed;
-  final double radius;
-  final Color color;
-
-  const _NeonParticle({
-    required this.x,
-    required this.y,
-    required this.speed,
-    required this.radius,
-    required this.color,
-  });
-}
-
 class _CyberpunkBackdropPainter extends CustomPainter {
   final double progress;
   final double pulse;
-  final List<_NeonParticle> particles;
 
   _CyberpunkBackdropPainter({
     required this.progress,
     required this.pulse,
-    required this.particles,
   });
 
   @override
@@ -539,29 +490,6 @@ class _CyberpunkBackdropPainter extends CustomPainter {
       gridPaint.color = (i % 3 == 0 ? AppColors.pinkHighlight : AppColors.accent)
           .withValues(alpha: alpha);
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
-    }
-
-    // 4. Floating Neon Particles
-    for (final p in particles) {
-      final py = ((p.y - progress * p.speed * 6.0) % 1.0 + 1.0) % 1.0;
-      final px = p.x + sin((progress * 2 * pi) + p.y * 10) * 0.012;
-      final center = Offset(px * size.width, py * size.height);
-      canvas.drawCircle(
-        center,
-        p.radius * 2.4,
-        Paint()..color = p.color.withValues(alpha: 0.14),
-      );
-      canvas.drawCircle(
-        center,
-        p.radius,
-        Paint()..color = p.color.withValues(alpha: 0.72),
-      );
-    }
-
-    // 5. Subtle Retro CRT Scanlines
-    final scanPaint = Paint()..color = Colors.black.withValues(alpha: 0.11);
-    for (double y = 0; y < size.height; y += 4.0) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), scanPaint);
     }
   }
 

@@ -1295,12 +1295,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   end: Alignment.bottomRight,
                 ),
                 borderRadius: BorderRadius.circular(10),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.primary.withValues(alpha: 0.4),
-                    blurRadius: 10,
-                  ),
-                ],
+                border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
               ),
               child: const Icon(Icons.sports_esports, color: Colors.white, size: 18),
             ),
