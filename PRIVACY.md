@@ -1,8 +1,8 @@
 # Privacy Policy — GBA LinkSync
 
-**Last Updated / Ultimo aggiornamento:** December 17, 2026  
+**Last Updated / Ultimo aggiornamento:** December 18, 2026  
 **Project Website:** https://github.com/AngeLorenzo04/gba-linksync  
-**Contact / Contatto:** `dicandiangelorenzo@gmail.com`
+**Contact / Contatto:** https://github.com/AngeLorenzo04/gba-linksync/issues
 
 ---
 
@@ -30,7 +30,7 @@ If you optionally connect your Google account to sync your own ROM files across 
 ### 3. Data Retention & Account Deletion
 You can permanently delete your cloud account and all associated save files, branches, and thumbnails at any time directly inside the app:
 - Open **GBA LinkSync → Account icon → "Elimina account e dati" (Delete account & data)**.
-- Deletion immediately removes all your cloud database records and Storage files. You may also request deletion by emailing `dicandiangelorenzo@gmail.com`.
+- Deletion immediately removes all your cloud database records and Storage files. You may also request deletion or contact the maintainer via [GitHub Issues](https://github.com/AngeLorenzo04/gba-linksync/issues).
 
 ---
 
@@ -41,4 +41,4 @@ You can permanently delete your cloud account and all associated save files, bra
 1. **Modalità Offline:** puoi usare l'emulatore senza alcun account; in tal caso nessun dato lascia il tuo dispositivo.
 2. **Sync Salvataggi Cloud (Supabase EU — Francoforte):** se crei un account, conserviamo solo la tua email, i metadati dei giochi (hash `SHA-256`, titolo, codice), i tuoi salvataggi `.sav` con le miniature `240×160` e lo stato temporaneo di sessione per la funzione *Continua qui*. Ogni account è isolato tramite Row Level Security (RLS). **Nessuna ROM e nessun BIOS vengono mai salvati sui nostri server.**
 3. **Google Drive Personale (opzionale):** se colleghi Google Drive per sincronizzare le tue ROM tra PC e telefono, l'app utilizza esclusivamente lo scope ristretto `drive.appdata` (cartella privata dedicata all'app) e **non può leggere né accedere agli altri file del tuo Google Drive**. Puoi scollegare Drive in qualsiasi momento dall'app o dalle impostazioni del tuo account Google.
-4. **Cancellazione Account e Dati:** puoi eliminare permanentemente il tuo account e tutti i salvataggi dal cloud in qualsiasi momento cliccando l'icona **Account → Elimina account e dati** dentro l'app, oppure scrivendo a `dicandiangelorenzo@gmail.com`.
+4. **Cancellazione Account e Dati:** puoi eliminare permanentemente il tuo account e tutti i salvataggi dal cloud in qualsiasi momento cliccando l'icona **Account → Elimina account e dati** dentro l'app, oppure aprendo una richiesta su [GitHub Issues](https://github.com/AngeLorenzo04/gba-linksync/issues).
