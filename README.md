@@ -15,9 +15,9 @@
 
 ## Anteprima
 
-| Libreria & Sync ROM su Google Drive | Gameplay Desktop (mGBA nativo + Turbo) |
+| Schermata di Benvenuto (Tema Viola) | Libreria & Sync ROM su Google Drive |
 | :---: | :---: |
-| ![Libreria e Google Drive Sync](assets/screenshots/library.png) | ![Gameplay Desktop su Apotris](assets/screenshots/gameplay_desktop.png) |
+| ![Schermata di Benvenuto](assets/screenshots/welcome.png) | ![Libreria e Google Drive Sync](assets/screenshots/library.png) |
 
 | Save Time Machine & Branching (stile Git) | Risoluzione Conflitti Visiva |
 | :---: | :---: |
